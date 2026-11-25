@@ -51,7 +51,18 @@ import {
   isLoopbackHost,
   normalizeCorsOrigins,
 } from '../shared/externalServer';
+import {
+  applyFlagPrecedence,
+  groupRows,
+  readFlagValue,
+  splitShellArgs,
+  type FlagGroup,
+} from '../shared/llamaFlags';
 import { getSecret, hasSecret } from './secretStore';
+
+// Re-exported: the arg splitter belongs with the rest of the flag surface in
+// shared/llamaFlags.ts, and the preview IPC and tests reach it through here.
+export { splitShellArgs };
 
 export interface GenerationStats {
   tokens: number;
@@ -687,71 +698,6 @@ export interface LlamaServerLaunchConfig {
   hasApiKey?: boolean;
 }
 
-/**
- * Quote-aware arg splitter for custom flags / manual command.
- * Handles single + double quotes and backslash escaping. Value-less flags (e.g. --verbose) become one token.
- * Shell metachars like ; | & are treated as literal chars (spawn has no shell) – allowed, let server fail.
- * Exported for preview IPC & tests.
- */
-export function splitShellArgs(input: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (escaped) {
-      cur += ch;
-      escaped = false;
-      continue;
-    }
-    if (ch === '\\' && !inSingle) {
-      const next = input[i + 1];
-      // Preserve Windows path backslashes: only treat as escape when escaping quote/backslash/space
-      if (inDouble) {
-        if (next === '"' || next === '\\') {
-          escaped = true;
-          continue;
-        }
-        cur += ch;
-        continue;
-      }
-      if (
-        next === '"' ||
-        next === "'" ||
-        next === '\\' ||
-        next === ' ' ||
-        next === '\t'
-      ) {
-        escaped = true;
-        continue;
-      }
-      cur += ch;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      continue;
-    }
-    if (!inSingle && !inDouble && /\s/.test(ch)) {
-      if (cur.length > 0) {
-        out.push(cur);
-        cur = '';
-      }
-      continue;
-    }
-    cur += ch;
-  }
-  if (cur.length > 0) out.push(cur);
-  // If quotes were left unclosed, we still return what we have – let it crash, per spec allow saving anything
-  return out;
-}
-
 export function stripBinaryPrefix(args: string[]): string[] {
   if (args.length === 0) return args;
   const first = args[0];
@@ -809,11 +755,59 @@ export function parseManualLaunchRecord(raw: string): {
   };
 }
 
+// The profile's Custom Flags rows, grouped once per call. In automatic mode
+// these are the only flags Synapse does not own, and they win over everything
+// Synapse emits — shared/llamaFlags.ts explains why that has to be a precedence
+// pass rather than an append.
+function customFlagGroups(
+  profile: Partial<Profile> | null | undefined,
+): FlagGroup[] {
+  return groupRows((profile as any)?.customFlags);
+}
+
+// Host/port a custom row pins. It replaces the profile's host/port in argv, so
+// it has to replace them here too, or Synapse connects to an endpoint the
+// server never bound.
+function customEndpoint(groups: FlagGroup[]): {
+  host: string | null;
+  port: number | null;
+} {
+  const host = readFlagValue(groups, '--host')?.trim() ?? '';
+  const portRaw = readFlagValue(groups, '--port');
+  const port = portRaw === null ? null : parseInt(portRaw, 10);
+  return {
+    host: host.length > 0 ? host : null,
+    port: port === null || Number.isNaN(port) ? null : port,
+  };
+}
+
+// A custom --ctx-size / --n-gpu-layers row is a placement pin in exactly the
+// sense the profile's own contextSize/layers are one: it decides what the launch
+// asks for, so a plan solved for other values must not ride along. nglRaw keeps
+// the spelling ('auto' and 'all' are llama.cpp's own, not numbers).
+export function customPlacementPins(profile: Partial<Profile> | null): {
+  ctx: number | null;
+  ngl: number | null;
+  nglRaw: string | null;
+} {
+  const groups = customFlagGroups(profile);
+  const ctxRaw = readFlagValue(groups, '--ctx-size');
+  const nglRaw = readFlagValue(groups, '--n-gpu-layers');
+  const ctx = ctxRaw === null ? null : parseInt(ctxRaw, 10);
+  const ngl = nglRaw === null ? null : parseInt(nglRaw, 10);
+  return {
+    ctx: ctx === null || Number.isNaN(ctx) ? null : ctx,
+    ngl: ngl === null || Number.isNaN(ngl) ? null : ngl,
+    nglRaw,
+  };
+}
+
 // Effective host/port the server will listen on for a given profile.
 // Manual mode fully replaces the server invocation, so profile host/port are
 // ignored: the endpoint comes from the manual command, falling back to the
-// llama-server defaults (DEFAULT_SERVER_*). Non-manual mode keeps the
-// existing profile host/port fallbacks. Exported for tests.
+// llama-server defaults (DEFAULT_SERVER_*). Non-manual mode keeps the profile
+// host/port fallbacks, with a Custom Flags row ahead of the profile field.
+// Exported for tests.
 export function resolveServerEndpoint(profile: Partial<Profile> | null): {
   host: string;
   port: number;
@@ -827,9 +821,10 @@ export function resolveServerEndpoint(profile: Partial<Profile> | null): {
       port: manual.port ?? DEFAULT_SERVER_PORT,
     };
   }
+  const pinned = customEndpoint(customFlagGroups(profile));
   return {
-    host: (profile as any)?.host || DEFAULT_SERVER_HOST,
-    port: (profile as any)?.port || DEFAULT_SERVER_PORT,
+    host: pinned.host ?? ((profile as any)?.host || DEFAULT_SERVER_HOST),
+    port: pinned.port ?? ((profile as any)?.port || DEFAULT_SERVER_PORT),
   };
 }
 
@@ -914,6 +909,11 @@ export function buildLlamaServerArgs(
   }
   // Model Arguments
   const spawnArgs = ['--model', config.modelPath];
+  // Custom rows are parsed once: they drive the precedence pass at the end of
+  // this function, and they can pin placement, which decides whether the
+  // optimizer's plan still describes the launch.
+  const custom = customFlagGroups(profile);
+  const customNgl = readFlagValue(custom, '--n-gpu-layers');
   // Auto layers: 'llama' (developer-only mode) hands placement to llama.cpp's
   // own fitter unconditionally; in manual mode the same is a toggle. The
   // Synapse Optimizer always launches its explicit ngl + triple (the triple is
@@ -940,8 +940,10 @@ export function buildLlamaServerArgs(
   // Fitted tensor placement from the optimizer. Part of the (ngl, -ts, -ot)
   // triple: only valid with an explicit ngl. With gpuLayersAuto the server
   // fits live at startup, and pinned overrides would make its fit throw when
-  // it needs to adjust — so omit both and let the server solve.
-  if (!layersAuto && config.ngl != null) {
+  // it needs to adjust — so omit both and let the server solve. A custom -ngl
+  // is the same problem: the triple was solved for a different layer count, so
+  // it must not ride into a launch that asks for another one.
+  if (!layersAuto && config.ngl != null && customNgl === null) {
     if (config.tensorSplit)
       spawnArgs.push('--tensor-split', config.tensorSplit);
     if (config.tensorOverrides)
@@ -1042,7 +1044,13 @@ export function buildLlamaServerArgs(
     !layersAuto &&
     plan != null &&
     config.ngl != null &&
-    plan.ngl === config.ngl;
+    plan.ngl === config.ngl &&
+    // A custom -ngl means the launch asks for a layer count the plan was never
+    // solved for, so the profile's own fields are what runs — the same rule
+    // manual mode follows for a user-pinned -ngl. A custom --ctx-size is not
+    // such a case: the solve already ran for that ctx (loadProfile), so the
+    // plan's -ngl still describes this launch.
+    customNgl === null;
   const cpuMoeAll = fromPlan ? plan.cpuMoe === true : profile.cpuMoe === true;
   const nCpuMoe = fromPlan ? (plan.nCpuMoe ?? 0) : (profile.nCpuMoe ?? 0);
   const nCpuFfn = fromPlan ? (plan.nCpuFfn ?? 0) : (profile.nCpuFfn ?? 0);
@@ -1210,9 +1218,18 @@ export function buildLlamaServerArgs(
   // when the server binds beyond loopback and no API key is set. The key is the
   // safe fix and is passed through the environment (never argv, where another
   // user could read it from the process list), so this opt-in only ever applies
-  // when there is no key to send.
-  const serverHost = String((profile as any).host ?? DEFAULT_SERVER_HOST);
-  const hasApiKey = config.hasApiKey ?? hasLocalApiKey(profile.id);
+  // when there is no key to send. A custom --host moves the bind and a custom
+  // --api-key supplies the key, so both are read here rather than assumed from
+  // the profile.
+  const pinnedEndpoint = customEndpoint(custom);
+  const serverHost = String(
+    pinnedEndpoint.host ?? (profile as any).host ?? DEFAULT_SERVER_HOST,
+  );
+  // '' means the row named the flag without giving a value, which is not a
+  // credential: treat it as no key here, exactly as loadProfile does.
+  const customApiKey = readFlagValue(custom, '--api-key') || null;
+  const hasApiKey =
+    config.hasApiKey ?? (customApiKey !== null || hasLocalApiKey(profile.id));
   if (
     (profile as any).allowUnauthenticatedTools === true &&
     !isLoopbackHost(serverHost) &&
@@ -1221,20 +1238,29 @@ export function buildLlamaServerArgs(
     spawnArgs.push('--allow-unauthenticated-tools');
   }
 
-  // Custom Flags – one string per row, each row may be "--flag" (no value) or "--flag value"
-  // Split each row with quote awareness so "--foo 'bar baz'" works, then append tokens verbatim.
-  if (Array.isArray((profile as any).customFlags)) {
-    for (const line of (profile as any).customFlags as string[]) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      spawnArgs.push(...splitShellArgs(trimmed));
-    }
-  }
-
-  // Static Server Arguments
+  // Static Server Arguments. These are Synapse-managed, so they belong in the
+  // managed block: --no-ui emitted after a custom --ui would win, and the whole
+  // point of a custom flag is that it wins. (--metrics has no --no-metrics in
+  // llama.cpp, so it cannot be overridden by any row; dropping it means a
+  // manual launch command.)
   spawnArgs.push('--metrics', '--no-ui');
 
-  return spawnArgs;
+  // Custom Flags – one string per row, each row may be "--flag" (no value) or
+  // "--flag value". Rows are split with quote awareness so "--foo 'bar baz'"
+  // works, then replace the Synapse flag they name instead of competing with
+  // it: llama.cpp's last-one-wins only covers scalars, and it logs a
+  // deprecation warning per repeat, while -ot/--spec-type/--api-key append and
+  // would never be overridden by order alone.
+  const { args, overridden } = applyFlagPrecedence(spawnArgs, custom);
+  if (overridden.length > 0) {
+    console.log(
+      `[chat] custom flags replace Synapse's: ${[...new Set(overridden)].join(
+        ', ',
+      )}`,
+    );
+  }
+
+  return args;
 }
 
 // llama.cpp v0.8.0 (ggml#31035) caps distinct DRY sequence breakers at
@@ -1792,6 +1818,11 @@ export async function loadProfile(
       let updatedProfile: any;
 
       const { autoOptimizer } = profile as any;
+      // A Custom Flags row that pins -c or -ngl is a placement pin in the same
+      // sense profile.contextSize/profile.layers are one: it is what the launch
+      // actually asks llama.cpp for, so it drives the solve, and nothing solved
+      // for other values may ride along with it.
+      const customPins = customPlacementPins(profile);
       const hasValidCustom =
         autoOptimizer === 'custom' &&
         typeof (profile as any).layers === 'number' &&
@@ -1812,7 +1843,11 @@ export async function loadProfile(
         // Triple-aware caches only: profiles optimized before -ts/-ot
         // forwarding existed carry no triple and must re-solve once.
         'tensorSplit' in (profile as any) &&
-        'tensorOverrides' in (profile as any);
+        'tensorOverrides' in (profile as any) &&
+        // The cache is keyed to the profile's own ctx/layers; a custom row that
+        // pins either means the launch is not what was cached.
+        customPins.ctx === null &&
+        customPins.nglRaw === null;
 
       // A FULL manual launch command replaces the whole server invocation,
       // so the optimizer result would be discarded anyway — skip the solve.
@@ -1839,14 +1874,33 @@ export async function loadProfile(
         result = {
           ngl: null,
           ctx:
-            typeof (profile as any).contextSize === 'number'
+            customPins.ctx ??
+            (typeof (profile as any).contextSize === 'number'
               ? (profile as any).contextSize
-              : 4096,
+              : 4096),
           tensorSplit: null,
           tensorOverrides: null,
           memory: null,
         };
         // A plan solved by Synapse must not ride into a llama-fitted launch.
+        (profile as any).optimizerPlan = null;
+      } else if (customPins.nglRaw !== null) {
+        // A custom -ngl pins placement exactly like manual mode's layers do, so
+        // the same rule applies: no stale triple, no stale spill/cache plan.
+        // 'auto' and 'all' are llama.cpp's own spellings rather than numbers —
+        // with those, Synapse solves nothing and the custom row is the whole
+        // answer, which is what a null ngl already means downstream.
+        result = {
+          ngl: customPins.ngl,
+          ctx:
+            customPins.ctx ??
+            (typeof (profile as any).contextSize === 'number'
+              ? (profile as any).contextSize
+              : 4096),
+          tensorSplit: null,
+          tensorOverrides: null,
+          memory: null,
+        };
         (profile as any).optimizerPlan = null;
       } else if (hasValidCustom) {
         // User-pinned ngl/ctx: a stale optimizer triple must NOT ride along,
@@ -1854,7 +1908,9 @@ export async function loadProfile(
         // even a plan whose -ngl happens to match was solved for another ctx.
         result = {
           ngl: (profile as any).layers,
-          ctx: (profile as any).contextSize,
+          // A custom --ctx-size row is what the launch asks llama.cpp for, so it
+          // is what the context meter has to describe.
+          ctx: customPins.ctx ?? (profile as any).contextSize,
           tensorSplit: null,
           tensorOverrides: null,
           memory: null,
@@ -1869,13 +1925,15 @@ export async function loadProfile(
           memory: null,
         };
       } else {
-        // Single Synapse Optimizer: the user picks ctx (profile.contextSize),
-        // the fitter picks layers (+triple) for exactly that ctx.
+        // Single Synapse Optimizer: the user picks ctx (profile.contextSize, or
+        // a custom --ctx-size row), the fitter picks layers (+triple) for
+        // exactly that ctx.
         const mode = 'synapse';
         const requestedCtx =
-          typeof (profile as any).contextSize === 'number'
+          customPins.ctx ??
+          (typeof (profile as any).contextSize === 'number'
             ? (profile as any).contextSize
-            : 4096;
+            : 4096);
         onStatus?.({
           phase: 'solving',
           message: `Optimizing Profile "${profile.name}"…`,
@@ -1947,7 +2005,14 @@ export async function loadProfile(
       // Resolved before the command is built: --allow-unauthenticated-tools and
       // the spawn environment must describe the same key, and the optimizer run
       // above can take minutes while a profile save changes the store.
-      const localApiKey = getLocalApiKey(profile.id);
+      // A custom --api-key row is the credential the server starts with, so it
+      // wins over the stored one. It travels in argv, so the environment has to
+      // stay empty: llama.cpp's --api-key handler appends, and setting
+      // LLAMA_API_KEY as well would leave the stored key accepted too.
+      const customApiKey =
+        readFlagValue(customFlagGroups(profile), '--api-key') || null;
+      const storedApiKey = getLocalApiKey(profile.id);
+      const localApiKey = customApiKey ?? storedApiKey;
 
       const spawnArgs = buildLlamaServerArgs(profile, {
         modelPath: fullModelPath,
@@ -1991,9 +2056,12 @@ export async function loadProfile(
       // every process on the machine, so --api-key would leak the key. This is
       // also the credential every request must carry from here on: llama.cpp
       // latches it at startup, so a key saved later only applies to the next
-      // load and activeApiKey keeps serving the one this process knows.
+      // load and activeApiKey keeps serving the one this process knows. A key
+      // that came from a custom row is already in argv — sending it through the
+      // environment too would register it twice.
       activeApiKey = localApiKey;
-      if (activeApiKey) spawnEnv.LLAMA_API_KEY = activeApiKey;
+      if (activeApiKey && customApiKey === null)
+        spawnEnv.LLAMA_API_KEY = activeApiKey;
 
       const proc = spawn(serverPath, spawnArgs, { env: spawnEnv });
       serverProcess = proc;

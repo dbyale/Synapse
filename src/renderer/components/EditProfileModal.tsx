@@ -61,6 +61,7 @@ import ToolListModal from './ToolListModal';
 import ExtensionSettingsForm from './ExtensionSettingsForm';
 import ConfirmDialog from './ConfirmDialog';
 import { sameSettingValue } from '../../shared/extensionSettings';
+import { groupRows, MANAGED_FLAG_KEYS } from '../../shared/llamaFlags';
 import {
   normalizeExternalServerUrl,
   isValidExternalServerUrl,
@@ -6011,6 +6012,56 @@ function CorsSettingsPage({
   );
 }
 
+// What a row does to the command Synapse assembles. The precedence rules
+// themselves live in shared/llamaFlags.ts; this is the same reading shown where
+// the row is typed, so an override is never a surprise at startup.
+function customFlagNotes(row: string): Array<{ text: string; warn?: boolean }> {
+  const notes: Array<{ text: string; warn?: boolean }> = [];
+  for (const group of groupRows([row])) {
+    if (group.key === '--metrics') {
+      notes.push({
+        text: 'llama.cpp has no --no-metrics, so --metrics cannot be turned off here. Use a manual launch command to drop it.',
+        warn: true,
+      });
+      continue;
+    }
+    if (group.key === '--api-key') {
+      notes.push({
+        text: 'Replaces the stored API key: the server starts with this one and Synapse authenticates with it.',
+      });
+      notes.push({
+        text: 'Unlike a stored key, this one sits in the process command line, where any local process can read it.',
+        warn: true,
+      });
+      continue;
+    }
+    if (!MANAGED_FLAG_KEYS.has(group.key)) continue;
+    notes.push({ text: `Replaces Synapse’s ${group.key}.` });
+    if (group.key === '--n-gpu-layers') {
+      notes.push({
+        text: 'Pins the layer count: Synapse solves nothing and drops the cached plan.',
+      });
+    }
+    if (group.key === '--ctx-size') {
+      notes.push({
+        text: 'The optimizer solves for this context instead of the Context Size field.',
+      });
+    }
+    if (group.key === '--override-tensor' || group.key === '--tensor-split') {
+      notes.push({
+        text: 'Replaces the optimizer placement, so the memory estimate describes the plan Synapse solved, not this one.',
+        warn: true,
+      });
+    }
+    if (group.key === '--host' || group.key === '--port') {
+      notes.push({
+        text: 'Synapse connects here instead of the Host and Port fields.',
+      });
+    }
+  }
+  return notes;
+}
+
 function CustomFlagsPage({
   editCustomFlags,
   setEditCustomFlags,
@@ -6044,8 +6095,9 @@ function CustomFlagsPage({
       >
         Add arbitrary llama-server flags. Each row is one flag line — e.g.
         &quot;--verbose&quot; (no value), &quot;--threads 4&quot;, or
-        &apos;--foo &quot;bar baz&quot;&apos; with quotes. Rows are appended
-        before --metrics --no-ui.
+        &apos;--foo &quot;bar baz&quot;&apos; with quotes. A row that names a
+        flag Synapse sets replaces it, so the value you typed is the one the
+        server starts with.
       </p>
 
       <div className="epm-section">
@@ -6077,26 +6129,43 @@ function CustomFlagsPage({
               No custom flags. Click “Add flag” to create one.
             </div>
           ) : (
-            editCustomFlags.map((flag, idx) => (
-              <div key={idx} className="epm-custom-flag-row">
-                <input
-                  type="text"
-                  className="epm-input epm-custom-flag-input"
-                  value={flag}
-                  onChange={(e) => updateFlag(idx, e.target.value)}
-                  placeholder="--flag value or --verbose"
-                />
-                <button
-                  type="button"
-                  className="epm-custom-flag-remove"
-                  onClick={() => removeFlag(idx)}
-                  aria-label={`Remove flag ${idx + 1}`}
-                  title="Remove"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            ))
+            editCustomFlags.map((flag, idx) => {
+              const notes = customFlagNotes(flag);
+              return (
+                <div key={idx} className="epm-custom-flag-item">
+                  <div className="epm-custom-flag-row">
+                    <input
+                      type="text"
+                      className="epm-input epm-custom-flag-input"
+                      value={flag}
+                      onChange={(e) => updateFlag(idx, e.target.value)}
+                      placeholder="--flag value or --verbose"
+                    />
+                    <button
+                      type="button"
+                      className="epm-custom-flag-remove"
+                      onClick={() => removeFlag(idx)}
+                      aria-label={`Remove flag ${idx + 1}`}
+                      title="Remove"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                  {notes.map((note) => (
+                    <div
+                      key={note.text}
+                      className={
+                        note.warn
+                          ? 'epm-custom-flag-note epm-custom-flag-note--warn'
+                          : 'epm-custom-flag-note'
+                      }
+                    >
+                      {note.text}
+                    </div>
+                  ))}
+                </div>
+              );
+            })
           )}
         </div>
 

@@ -457,7 +457,8 @@ export const PORT_TOOLTIP = [
 export const CUSTOM_FLAGS_TOOLTIP = [
   'One flag line per row — each row is a raw llama-server argument string.',
   'Examples: "--verbose" (no value), "--threads 4" (flag with value), \'--foo "bar baz"\' (quoted value).',
-  'Rows are split with shell-like quoting; empty rows are ignored. Appended after all auto-generated flags.',
+  'Rows are split with shell-like quoting; empty rows are ignored.',
+  'A row that names a flag Synapse sets replaces it, so the value the server starts with is the one you typed.',
 ];
 
 export const MANUAL_LAUNCH_TOOLTIP = [
@@ -470,7 +471,10 @@ export const MANUAL_LAUNCH_TOOLTIP = [
 export const CUSTOM_FLAGS_PAGE_TOOLTIP = [
   'Add arbitrary llama-server flags not exposed elsewhere in the UI.',
   'Each row is one logical flag entry. Rows without values (e.g. --verbose) are valid.',
-  'Values with spaces must be quoted. Each row is appended verbatim before --metrics --no-ui.',
+  'Values with spaces must be quoted. A row replaces the Synapse flag it names instead of being added next to it.',
+  'Aliases count as the same flag (-ctk and --cache-type-k), and so do a bool pair (--ui overrides --no-ui).',
+  'Synapse reads back what a row pins: Host/Port, --ctx-size and --api-key change where it connects, the context meter and the key it sends.',
+  'llama.cpp has no --no-metrics, so --metrics can only be dropped with a manual launch command.',
 ];
 
 // ── External Server (Server Settings) ──

@@ -1898,6 +1898,23 @@
   background: rgba(239, 68, 68, 0.08);
 }
 
+/* One row plus the notes that say what it does to the command Synapse builds. */
+.epm-custom-flag-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.epm-custom-flag-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.epm-custom-flag-note--warn {
+  color: #f9e2af;
+}
+
 .epm-custom-flag-add {
   display: inline-flex;
   align-items: center;

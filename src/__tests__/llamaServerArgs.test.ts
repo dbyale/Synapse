@@ -4,6 +4,7 @@ import path from 'path';
 import {
   buildLlamaServerArgs,
   resolveServerEndpoint,
+  customPlacementPins,
   clampDrySequenceBreakers,
   MAX_DRY_SEQUENCE_BREAKERS,
   DEFAULT_SERVER_PORT,
@@ -717,6 +718,265 @@ describe('server/estimator parity for memory-relevant flags', () => {
     // run being solved and must survive.
     expect(solve.get('--load-mode')).toBe('mmap+mlock');
     expect(solve.get('--lazy-mode')).toBe('on');
+  });
+
+  it('measures a custom memory flag at the value the launch will use', () => {
+    // The probe measures the launch, so a custom row naming a memory flag
+    // replaces Synapse's copy on both sides of the parity line.
+    const profile = {
+      ...fullProfile(),
+      customFlags: ['--cache-type-k q4_0', '--parallel 8', '--host 0.0.0.0'],
+    };
+    const fit = flagValues(fitFlags(profile));
+    const server = flagValues(
+      buildLlamaServerArgs(
+        profile as any,
+        {
+          modelPath: '/models/test.gguf',
+          ngl: 12,
+          ctx: 4096,
+        } as any,
+      ),
+    );
+    expect(fit.get('--cache-type-k')).toBe('q4_0');
+    expect(fit.get('--parallel')).toBe('8');
+    expect(server.get('--cache-type-k')).toBe(fit.get('--cache-type-k'));
+    expect(server.get('--parallel')).toBe(fit.get('--parallel'));
+    // A server-only flag has no effect on memory and never reaches the probe.
+    expect(fit.has('--host')).toBe(false);
+  });
+
+  it('keeps the probe owner flags and solve-mode pins out of custom rows', () => {
+    // probeAt names the -c/-ngl it is measuring and pushes the fitter's -ts/-ot
+    // after this pass; a custom row naming either would retarget the
+    // measurement. In solve mode the same strip that protects the managed pins
+    // protects the run from llama.cpp's "overrides already set" abort.
+    const profile = {
+      ...fullProfile(),
+      customFlags: [
+        '-ngl 99',
+        '-c 65536',
+        '-ot blk.9.ffn_up=CPU',
+        '--n-cpu-ffn 12',
+        '--moe-cache-mib 2048',
+      ],
+    };
+    const solveArgs = fitFlags(profile, undefined, 'solve');
+    const solve = flagValues(solveArgs);
+    expect(solveArgs).not.toContain('-ngl');
+    expect(solveArgs).not.toContain('-c');
+    expect(solveArgs).not.toContain('-ot');
+    expect(solve.has('--n-cpu-ffn')).toBe(false);
+    expect(solve.has('--moe-cache-mib')).toBe(false);
+
+    const measureArgs = fitFlags(profile);
+    expect(measureArgs).not.toContain('-ngl');
+    expect(measureArgs).not.toContain('-ot');
+    // Placement pins the probe does not own still reach a measure run: they are
+    // the placement being priced.
+    const measure = flagValues(measureArgs);
+    expect(measure.get('--n-cpu-ffn')).toBe('12');
+    expect(measure.get('--moe-cache-mib')).toBe('2048');
+  });
+});
+
+describe('custom flags replace the Synapse flag they name', () => {
+  // Precedence is a precedence pass, not an append. llama.cpp's parser runs
+  // handlers in argv order, so an appended row only wins for scalars — and it
+  // logs a deprecation warning per repeat — while -ot/--spec-type/--api-key
+  // append and would never win at all.
+  const base = {
+    modelPath: '/models/test.gguf',
+    ngl: 20,
+    ctx: 4096,
+  } as any;
+
+  it('lets a custom --ui win over the static --no-ui', () => {
+    const args = buildLlamaServerArgs({ customFlags: ['--ui'] } as any, base);
+    expect(args).toContain('--ui');
+    expect(args).not.toContain('--no-ui');
+    // --metrics has no --no-metrics in llama.cpp, so no row can turn it off;
+    // removing it means a manual launch command.
+    expect(args).toContain('--metrics');
+  });
+
+  it('emits an overridden flag once, with the custom value', () => {
+    const args = buildLlamaServerArgs(
+      { cacheTypeK: 'f16', customFlags: ['--cache-type-k q4_0'] } as any,
+      base,
+    );
+    expect(args.filter((t) => t === '--cache-type-k')).toHaveLength(1);
+    expect(flagValues(args).get('--cache-type-k')).toBe('q4_0');
+  });
+
+  it('never emits the same flag twice when rows override', () => {
+    const args = buildLlamaServerArgs(
+      {
+        ...fullProfile(),
+        customFlags: ['--cache-type-k q4_0', '--parallel 8', '--ui'],
+      } as any,
+      base,
+    );
+    const counts = new Map<string, number>();
+    args
+      .filter((t) => t.startsWith('--'))
+      .forEach((t) => counts.set(t, (counts.get(t) ?? 0) + 1));
+    expect([...counts].filter(([, n]) => n > 1).map(([f]) => f)).toEqual([]);
+  });
+
+  it('replaces the optimizer -ot, which llama.cpp would otherwise merge', () => {
+    // -ot appends to tensor_buft_overrides and the model loader keeps the FIRST
+    // matching pattern, so an appended custom row could never win.
+    const args = buildLlamaServerArgs(
+      { customFlags: ['--override-tensor blk.9.ffn_up=CPU'] } as any,
+      { ...base, tensorSplit: '1,2', tensorOverrides: 'blk.5.ffn_down=CPU' },
+    );
+    const emitted = flagValues(args);
+    expect(emitted.get('--override-tensor')).toBe('blk.9.ffn_up=CPU');
+    expect(args.filter((t) => t === '--override-tensor')).toHaveLength(1);
+    // Only the flag the row names is replaced; the rest of the triple stands.
+    expect(emitted.get('--tensor-split')).toBe('1,2');
+  });
+
+  it('replaces --spec-type instead of unioning with it', () => {
+    // --spec-type's handler inserts into the type list, so both lists would run.
+    const args = buildLlamaServerArgs(
+      {
+        specType: ['draft-simple'],
+        customFlags: ['--spec-type ngram-mod'],
+      } as any,
+      base,
+    );
+    expect(args.filter((t) => t === '--spec-type')).toHaveLength(1);
+    expect(flagValues(args).get('--spec-type')).toBe('ngram-mod');
+  });
+
+  it('matches aliases, underscores and the = form', () => {
+    // Flag identity is alias- and underscore-aware (llama.cpp itself rewrites _
+    // to -), so any spelling of a managed flag replaces Synapse's copy. The =
+    // form is the one thing that has to change: llama.cpp's parser has no
+    // --flag=value at all, so it is split into the two tokens it would accept.
+    const args = buildLlamaServerArgs(
+      {
+        cacheTypeK: 'f16',
+        cacheTypeV: 'f16',
+        customFlags: ['-ctk q8_0', '--cache_type_v=q4_0'],
+      } as any,
+      base,
+    );
+    expect(args).not.toContain('--cache-type-k');
+    expect(args.filter((t) => t === '-ctk')).toHaveLength(1);
+    expect(args[args.indexOf('-ctk') + 1]).toBe('q8_0');
+    expect(args).not.toContain('--cache-type-v');
+    expect(args.filter((t) => t === '--cache_type_v')).toHaveLength(1);
+    expect(args[args.indexOf('--cache_type_v') + 1]).toBe('q4_0');
+    expect(args.filter((t) => t.includes('='))).toEqual([]);
+  });
+
+  it('drops the placement triple when a custom -ngl pins layers', () => {
+    // The triple and the spill/cache plan were solved for another -ngl, the
+    // same reason a user-pinned -ngl in manual mode drops them.
+    const profile = {
+      optimizerPlan: { ngl: 20, cpuMoe: true, nCpuFfn: 4 },
+    } as any;
+    const config = {
+      ...base,
+      tensorSplit: '1,1',
+      tensorOverrides: 'blk.5.ffn_down=CPU',
+    };
+    const planned = flagValues(buildLlamaServerArgs(profile, config));
+    expect(planned.get('--tensor-split')).toBe('1,1');
+    expect(planned.has('--cpu-moe')).toBe(true);
+
+    const pinnedArgs = buildLlamaServerArgs(
+      { ...profile, customFlags: ['-ngl 12'] },
+      config,
+    );
+    const pinned = flagValues(pinnedArgs);
+    expect(pinnedArgs).toContain('-ngl');
+    expect(pinnedArgs).not.toContain('--n-gpu-layers');
+    expect(pinned.has('--tensor-split')).toBe(false);
+    expect(pinned.has('--override-tensor')).toBe(false);
+    expect(pinned.has('--cpu-moe')).toBe(false);
+  });
+
+  it('keeps the plan when a custom --ctx-size replaces the context', () => {
+    // The solve runs for the pinned ctx (loadProfile), so a plan whose -ngl
+    // matches still describes this launch — only a different -ngl invalidates it.
+    const profile = {
+      optimizerPlan: { ngl: 20, cpuMoe: true, nCpuFfn: 4 },
+    } as any;
+    const config = {
+      ...base,
+      tensorSplit: '1,1',
+      tensorOverrides: 'blk.5.ffn_down=CPU',
+    };
+    const emitted = flagValues(
+      buildLlamaServerArgs(
+        { ...profile, customFlags: ['--ctx-size 8192'] } as any,
+        config,
+      ),
+    );
+    expect(emitted.get('--ctx-size')).toBe('8192');
+    expect(emitted.get('--tensor-split')).toBe('1,1');
+    expect(emitted.get('--n-cpu-ffn')).toBe('4');
+  });
+
+  it('moves the endpoint when a row pins host and port', () => {
+    // Synapse has to connect where the server actually bound, not where the
+    // profile says it would have.
+    const { host, port } = resolveServerEndpoint({
+      host: '127.0.0.1',
+      port: 9931,
+      customFlags: ['--host 0.0.0.0 --port 1234'],
+    } as any);
+    expect(host).toBe('0.0.0.0');
+    expect(port).toBe(1234);
+  });
+
+  it('reads a custom -c/-ngl pin, including llama.cpp’s own spellings', () => {
+    // loadProfile solves for a numeric pin and solves nothing for 'auto'/'all',
+    // so the raw spelling has to survive alongside the parsed number.
+    expect(
+      customPlacementPins({ customFlags: ['-c 8192', '-ngl 24'] } as any),
+    ).toEqual({ ctx: 8192, ngl: 24, nglRaw: '24' });
+    expect(
+      customPlacementPins({ customFlags: ['--n-gpu-layers auto'] } as any),
+    ).toEqual({ ctx: null, ngl: null, nglRaw: 'auto' });
+    expect(
+      customPlacementPins({ customFlags: ['--host 0.0.0.0'] } as any),
+    ).toEqual({ ctx: null, ngl: null, nglRaw: null });
+  });
+
+  it('counts a custom --api-key as the key the server starts with', () => {
+    // --allow-unauthenticated-tools is only sound when no key is in play, and
+    // a row supplies one just like the stored secret does.
+    const emitted = flagValues(
+      buildLlamaServerArgs(
+        {
+          id: 'args-test-custom-key-profile',
+          host: '0.0.0.0',
+          allowUnauthenticatedTools: true,
+          customFlags: ['--api-key hunter2'],
+        } as any,
+        base,
+      ),
+    );
+    expect(emitted.has('--allow-unauthenticated-tools')).toBe(false);
+  });
+
+  it('leaves a manual launch command verbatim', () => {
+    // Manual mode is a full replace and its contract is that an invalid command
+    // fails at startup; precedence only applies to what Synapse assembles.
+    const args = buildLlamaServerArgs(
+      {
+        useCustomLaunch: true,
+        customLaunchCommand: 'llama-server --model x.gguf --no-ui',
+        customFlags: ['--ui'],
+      } as any,
+      base,
+    );
+    expect(args).toEqual(['--model', 'x.gguf', '--no-ui']);
   });
 });
 

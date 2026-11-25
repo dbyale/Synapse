@@ -37,6 +37,14 @@ import {
   readMmprojInfo,
   type MmprojReserve,
 } from './estimator/mmproj';
+import {
+  applyFlagPrecedence,
+  groupRows,
+  MEMORY_RELEVANT_KEYS,
+  PLACEMENT_PIN_KEYS,
+  PROBE_OWNED_KEYS,
+  type FlagGroup,
+} from '../shared/llamaFlags';
 
 // Re-exported for the launch path: llama-server, like every probe, only loads
 // the first part of a split GGUF.
@@ -410,6 +418,40 @@ export function appendCommonFitArgs(
       );
     }
   }
+
+  // ── Custom flag rows ──
+  // The probe measures the launch, so a custom row naming a memory-relevant flag
+  // has to reach the probe and replace Synapse's copy here too; otherwise the
+  // optimizer prices one launch and the server performs another.
+  //
+  // Three sets never get forwarded. The probe owns its own -m/-c/-ngl/-ts/-ot and
+  // output flags, so a custom row naming one would retarget the measurement (and
+  // the triple the fitter just echoed is pushed after this pass). In solve mode
+  // every placement pin is stripped, exactly like the managed pins above:
+  // llama.cpp aborts a --fit run whose tensor_buft_overrides are already set.
+  // And a flag this fit binary does not advertise is skipped, as everywhere in
+  // this file — group.key is the canonical long spelling, which is what
+  // getSupportedFlags records, so a short row like -ctk still matches.
+  const custom = customFitGroups(profile, supported, solve);
+  if (custom.length > 0) {
+    const merged = applyFlagPrecedence(args, custom);
+    args.length = 0;
+    args.push(...merged.args);
+  }
+}
+
+/** The Custom Flags rows a probe may run under. */
+function customFitGroups(
+  profile: Partial<Profile>,
+  supported: Set<string>,
+  solve: boolean,
+): FlagGroup[] {
+  return groupRows((profile as any)?.customFlags).filter((group) => {
+    if (PROBE_OWNED_KEYS.has(group.key)) return false;
+    if (solve && PLACEMENT_PIN_KEYS.has(group.key)) return false;
+    if (!MEMORY_RELEVANT_KEYS.has(group.key)) return false;
+    return supported.has(group.key);
+  });
 }
 
 // Cancellation for superseded fits (e.g. rapid ctx-slider stops). A runId
