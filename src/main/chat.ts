@@ -53,6 +53,10 @@ import {
   detectExternalVision,
 } from '../shared/externalServer';
 import {
+  matchKnownServerErrors,
+  serverErrorSettingId,
+} from '../shared/serverErrors';
+import {
   applyFlagPrecedence,
   groupRows,
   readFlagValue,
@@ -201,6 +205,8 @@ export interface ServerCrashInfo {
   logs: string[];
   exitCode: number | null;
   signalCode: string | null;
+  /** Profile setting that clears the crash, when one does. */
+  settingId: string | null;
 }
 
 let emitServerCrash: ((info: ServerCrashInfo) => void) | null = null;
@@ -221,47 +227,47 @@ export function getLastServerLogLines(count = 5): string[] {
     .slice(-count);
 }
 
-// Known llama.cpp failure signatures mapped to friendly messages. Scanned
-// against the full stderr buffer; every match is shown (in listed order)
-// instead of the raw 5-line tail. Captures (architecture, filepath) are
-// interpolated; the raw log stays available via getServerLog().
-export function matchKnownServerErrors(log: string): string[] {
-  const matched: string[] = [];
-
-  const archMatch = log.match(/unknown model architecture:\s*'([^']+)'/);
-  if (archMatch) {
-    matched.push(
-      `Model Architecture "${archMatch[1]}" Unsupported.\nTry Using A Different Model, or Report an Issue`,
-    );
-  }
-
-  if (/failed to create MTP context/.test(log)) {
-    matched.push(
-      'Model Does Not Support MTP, but MTP is Enabled.\nUse An MTP Supported Model, or Disable MTP in Profile -> Performance -> Draft Model',
-    );
-  }
-
-  if (/mismatch between text model[\s\S]*?and mmproj/.test(log)) {
-    matched.push(
-      'Mismatching Model and Projector.\nTry installing a different Projector, or Remove the Projector.',
-    );
-  }
-
-  const ggufMatch = log.match(/failed to open GGUF file\s*'([^']+)'/);
-  if (ggufMatch) {
-    matched.push(
-      `The Following Model Is Missing or Corrupted\n"${ggufMatch[1]}"`,
-    );
-  }
-
-  return matched;
-}
-
 export function getServerErrorDetail(): string {
   const known = matchKnownServerErrors(lastServerStderr);
-  if (known.length > 0) return known.join('\n');
+  if (known.length > 0) return known.map((e) => e.message).join('\n');
   const tail = getLastServerLogLines(5);
   return tail.length > 0 ? tail.join('\n') : '(no server output captured)';
+}
+
+// Which profile setting clears the last server failure, when one does. The chat
+// page puts a Resolve button on the error card that opens exactly that setting,
+// so the fix is one click instead of a sentence telling you where to go looking.
+function getServerErrorSettingId(): string | null {
+  return serverErrorSettingId(lastServerStderr);
+}
+
+/**
+ * A startup failure whose message the chat page can show, tagged with the
+ * setting that fixes it (null when none does). Tagged rather than subclassed:
+ * everything else here throws a plain Error, and the catch below only has to
+ * read the tag rather than recognise a class of its own.
+ */
+function serverStartupError(message: string): Error {
+  const error = new Error(message) as Error & { settingId?: string | null };
+  error.settingId = getServerErrorSettingId();
+  return error;
+}
+
+/**
+ * The result for a failed load. Only a startup failure knows a setting that
+ * could help: every other failure (a bad URL, a cancelled solve) leaves that
+ * null rather than pointing at whatever the last local server complained about.
+ */
+function loadFailure(error: any): {
+  success: false;
+  error: string;
+  settingId: string | null;
+} {
+  return {
+    success: false,
+    error: error.message,
+    settingId: error?.settingId ?? null,
+  };
 }
 
 export function setServerCrashCallback(
@@ -1772,6 +1778,8 @@ export async function loadProfile(
   cancelled?: boolean;
   profile?: any;
   backend?: string;
+  /** Profile setting that fixes `error`, when one does. */
+  settingId?: string | null;
 }> {
   const prevMutex = loadProfileMutex;
   let releaseMutex: () => void = () => {};
@@ -1798,7 +1806,7 @@ export async function loadProfile(
         // load threw midway (e.g. a concurrent teardown).
         if (serverMode === 'external') serverMode = null;
         onStatus?.({ phase: 'ready', message: '' });
-        return { success: false, error: error.message };
+        return loadFailure(error);
       }
     }
 
@@ -2119,6 +2127,7 @@ export async function loadProfile(
               logs,
               exitCode: code,
               signalCode: signal,
+              settingId: getServerErrorSettingId(),
             });
           }
         }
@@ -2151,7 +2160,7 @@ export async function loadProfile(
             throw new Error('Server shutdown requested');
           }
           const detail = getServerErrorDetail();
-          throw new Error(`Inference server crashed.\n${detail}`);
+          throw serverStartupError(`Inference server crashed.\n${detail}`);
         }
         try {
           const { host, port } = resolveServerEndpoint(profile);
@@ -2180,7 +2189,7 @@ export async function loadProfile(
               `very large models can take several minutes. Last server output:\n` +
               `${lastServerStderr.slice(-4000)}`,
           );
-          throw new Error(
+          throw serverStartupError(
             `Inference server timed out after ${STARTUP_WAIT_SEC}s while loading the model.\n` +
               `The server was still running, so a large model may simply need more time to load.\n${detail}`,
           );
@@ -2189,7 +2198,9 @@ export async function loadProfile(
           '[llama-server] Startup failed. Logs:\n',
           lastServerStderr,
         );
-        throw new Error(`Inference server failed to respond.\n${detail}`);
+        throw serverStartupError(
+          `Inference server failed to respond.\n${detail}`,
+        );
       }
 
       const resolvedSystemPrompt = substituteSystemPromptVariables(
@@ -2233,7 +2244,7 @@ export async function loadProfile(
           cancelled: true,
         };
       }
-      return { success: false, error: error.message };
+      return loadFailure(error);
     }
   } finally {
     releaseMutex();

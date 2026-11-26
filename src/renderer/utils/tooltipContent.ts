@@ -372,6 +372,11 @@ export const SPEC_TYPE_TOOLTIP = [
   'Set to "none" to disable speculative decoding.',
 ];
 
+export const MTP_DRAFT_TOOLTIP = [
+  "Uses the model's own Multi-Token Prediction heads to draft tokens — no extra model needed.",
+  'Only models published with MTP heads have them; llama.cpp cannot load a draft head a file does not contain.',
+];
+
 export const DRAFT_N_MAX_TOOLTIP = [
   'Maximum number of tokens the draft model generates per speculative step (--spec-draft-n-max).',
   'Higher values give more opportunity for speedup but increase verification overhead.',

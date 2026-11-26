@@ -1625,6 +1625,12 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [modelLoading, setModelLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Which profile setting clears the failure above, when one does. Always set
+  // with loadError; only read while the error card is up, so a stale value is
+  // inert and the dozen places that clear the card need no second call.
+  const [loadErrorSettingId, setLoadErrorSettingId] = useState<string | null>(
+    null,
+  );
   const [showLogModal, setShowLogModal] = useState(false);
   const [fullServerLog, setFullServerLog] = useState('');
   const [logLoading, setLogLoading] = useState(false);
@@ -3182,6 +3188,7 @@ export default function ChatPage() {
               setLoadError(
                 'Profile loaded but context is invalid. Try reloading.',
               );
+              setLoadErrorSettingId(null);
               await unloadModel();
               if (
                 !abortController.cancelled &&
@@ -3201,6 +3208,7 @@ export default function ChatPage() {
             (res as any).cancelled !== true
           ) {
             setLoadError(res.error || 'Failed to load profile');
+            setLoadErrorSettingId(res.settingId ?? null);
           }
           await unloadModel();
           if (!abortController.cancelled && myLoadId === persistentLastLoadId)
@@ -3217,6 +3225,7 @@ export default function ChatPage() {
           msg !== 'Server shutdown requested'
         ) {
           setLoadError(msg);
+          setLoadErrorSettingId(null);
         }
         await unloadModel();
         if (!abortController.cancelled && myLoadId === persistentLastLoadId)
@@ -4285,6 +4294,7 @@ export default function ChatPage() {
         persistentLoadedProfileId = '';
         setIsServerOnline(false);
         setLoadError(`Inference server crashed.\n${detail}`);
+        setLoadErrorSettingId(data?.settingId ?? null);
       },
     );
 
@@ -4516,6 +4526,41 @@ export default function ChatPage() {
     );
   };
 
+  // ── Failed load ──
+  // The two buttons on the error card. They sit above the setting prompt because
+  // Resolve saves a setting and then retries through this same handleRetry.
+  const handleRetry = async () => {
+    setLoadError(null);
+    setShowLogModal(false);
+    setFullServerLog('');
+    manualStartRequestedRef.current = true;
+    preserveSessionOnNextLoadRef.current = true;
+    setIsServerOnline(true);
+
+    if (persistentLoadedProfileId) {
+      await unloadModel();
+    }
+
+    const tempId = selectedProfileId;
+    setSelectedProfileId('');
+    setTimeout(() => {
+      setSelectedProfileId(tempId);
+    }, 100);
+  };
+
+  const handleOpenFullLog = async () => {
+    setLogLoading(true);
+    try {
+      const log = await window.electronAPI.chatGetServerLog();
+      setFullServerLog(log || '');
+      setShowLogModal(true);
+    } catch {
+      setFullServerLog('');
+    } finally {
+      setLogLoading(false);
+    }
+  };
+
   // ── Setting prompt ──
   // A refused image is the question; the setting that answers it is described in
   // utils/profileSettingPrompts and rendered by SettingPromptModal. The refused
@@ -4525,12 +4570,15 @@ export default function ChatPage() {
     id: string;
     files: File[];
     paths: string[];
+    /** Save re-runs the load that failed, rather than only fixing the setting. */
+    retryOnSave: boolean;
   } | null>(null);
   const [settingDraft, setSettingDraft] = useState<unknown>(undefined);
 
   const openSettingPrompt = (
     id: string,
     refused: { files?: File[]; paths?: string[] } = {},
+    opts: { retryOnSave?: boolean } = {},
   ) => {
     const prompt = PROFILE_SETTING_PROMPTS[id];
     const profile = profilesRef.current.find((p) => p.id === selectedProfileId);
@@ -4540,6 +4588,7 @@ export default function ChatPage() {
       id,
       files: refused.files ?? [],
       paths: refused.paths ?? [],
+      retryOnSave: opts.retryOnSave ?? false,
     });
   };
 
@@ -4663,7 +4712,7 @@ export default function ChatPage() {
     setProfiles(updated);
     window.dispatchEvent(new Event('profiles-changed'));
 
-    const { files, paths } = settingPrompt;
+    const { files, paths, retryOnSave } = settingPrompt;
     setSettingPrompt(null);
     setSettingDraft(undefined);
 
@@ -4672,6 +4721,10 @@ export default function ChatPage() {
     if (prompt.unblocks(prompt.read(saved))) {
       files.forEach((file) => ingestFile(file, true));
       if (paths.length > 0) attachRefusedPaths(paths).catch(() => {});
+      // Resolve opened this from a load that failed, and a setting nobody has
+      // loaded is not a fix: retry here rather than leave the error card up
+      // telling them to press a button they can already see.
+      if (retryOnSave) handleRetry();
     }
   };
 
@@ -4681,14 +4734,16 @@ export default function ChatPage() {
     if (!settingPrompt) return null;
     const prompt = PROFILE_SETTING_PROMPTS[settingPrompt.id];
     if (!prompt || !selectedProfile) return null;
+    const ctx = { profile: selectedProfile };
     return (
       <SettingPromptModal
         title={prompt.title}
-        description={prompt.description({ profile: selectedProfile })}
+        description={prompt.description(ctx)}
+        saveText={settingPrompt.retryOnSave ? 'Save & Retry' : undefined}
         onSave={saveSettingPrompt}
         onCancel={closeSettingPrompt}
       >
-        {prompt.render(settingDraft, setSettingDraft)}
+        {prompt.render(settingDraft, setSettingDraft, ctx)}
       </SettingPromptModal>
     );
   })();
@@ -5065,38 +5120,6 @@ export default function ChatPage() {
     }
 
     setSelectedProfileId(newProfileId);
-  };
-
-  const handleRetry = async () => {
-    setLoadError(null);
-    setShowLogModal(false);
-    setFullServerLog('');
-    manualStartRequestedRef.current = true;
-    preserveSessionOnNextLoadRef.current = true;
-    setIsServerOnline(true);
-
-    if (persistentLoadedProfileId) {
-      await unloadModel();
-    }
-
-    const tempId = selectedProfileId;
-    setSelectedProfileId('');
-    setTimeout(() => {
-      setSelectedProfileId(tempId);
-    }, 100);
-  };
-
-  const handleOpenFullLog = async () => {
-    setLogLoading(true);
-    try {
-      const log = await window.electronAPI.chatGetServerLog();
-      setFullServerLog(log || '');
-      setShowLogModal(true);
-    } catch {
-      setFullServerLog('');
-    } finally {
-      setLogLoading(false);
-    }
   };
 
   const handleRestoreSession = useCallback(
@@ -5581,8 +5604,35 @@ export default function ChatPage() {
                     lines
                       .slice(1)
                       .some((l) => l !== '(no server output captured)');
+                  // Only offer Resolve when a setting really answers this
+                  // failure: the main process names one for the failures it
+                  // recognises, and the registry has to be able to show it.
+                  const resolveId =
+                    selectedProfile &&
+                    loadErrorSettingId &&
+                    PROFILE_SETTING_PROMPTS[loadErrorSettingId]
+                      ? loadErrorSettingId
+                      : null;
                   return (
                     <div className="chat-error__actions">
+                      {resolveId && (
+                        <button
+                          type="button"
+                          className="chat-error__retry chat-error__retry--resolve"
+                          onClick={() =>
+                            openSettingPrompt(
+                              resolveId,
+                              {},
+                              { retryOnSave: true },
+                            )
+                          }
+                          title="Open the profile setting that caused this"
+                          aria-label="Open the profile setting that caused this"
+                        >
+                          <Wrench size={16} />
+                          Resolve
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="chat-error__retry"

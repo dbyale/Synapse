@@ -1,5 +1,7 @@
 import {
   EXTERNAL_VISION_SETTING_ID,
+  DRAFT_MODEL_SETTING_ID,
+  PROJECTOR_SETTING_ID,
   PROFILE_SETTING_PROMPTS,
   blockedSettingId,
 } from '../renderer/utils/profileSettingPrompts';
@@ -12,6 +14,17 @@ const externalProfile = (overrides: Partial<Profile> = {}): Profile =>
     useExternalServer: true,
     externalServerUrl: 'https://api.example.com/v1',
     externalModelName: 'gpt-4o',
+    ...overrides,
+  }) as Profile;
+
+const localProfile = (overrides: Partial<Profile> = {}): Profile =>
+  ({
+    id: 'p2',
+    name: 'Qwen Local',
+    model: 'Qwen/Qwen3.5-4B.gguf',
+    modelAuthor: 'Qwen',
+    modelFolder: 'Qwen3.5-4B',
+    modelFilename: 'Qwen3.5-4B.gguf',
     ...overrides,
   }) as Profile;
 
@@ -105,6 +118,143 @@ describe('external-vision prompt', () => {
   });
 
   it('needs the loaded profile re-applied before images reach the server', () => {
+    expect(prompt.requiresReload).toBe(true);
+  });
+});
+
+describe('draft-model prompt', () => {
+  const prompt = PROFILE_SETTING_PROMPTS[DRAFT_MODEL_SETTING_ID];
+
+  it('reads MTP out of the draft strategy list', () => {
+    expect(prompt.read(localProfile())).toBe(false);
+    expect(prompt.read(localProfile({ specType: ['ngram-simple'] }))).toBe(
+      false,
+    );
+    expect(prompt.read(localProfile({ specType: ['draft-mtp'] }))).toBe(true);
+  });
+
+  it('turns MTP off without touching the other draft strategies', () => {
+    const written = prompt.write(
+      localProfile({ specType: ['draft-mtp', 'ngram-simple'] }),
+      false,
+    );
+
+    expect(written.specType).toEqual(['ngram-simple']);
+    expect(prompt.read(written)).toBe(false);
+  });
+
+  it('stores an emptied draft list as no value at all, as the editor does', () => {
+    const written = prompt.write(
+      localProfile({ specType: ['draft-mtp'] }),
+      false,
+    );
+
+    expect(written.specType).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(written)).specType).toBeUndefined();
+  });
+
+  it('turns MTP back on without duplicating it', () => {
+    const written = prompt.write(
+      localProfile({ specType: ['draft-mtp', 'ngram-simple'] }),
+      true,
+    );
+
+    expect(written.specType).toEqual(['draft-mtp', 'ngram-simple']);
+  });
+
+  it('returns a copy and leaves the stored profile alone', () => {
+    const profile = localProfile({ specType: ['draft-mtp'] });
+    const written = prompt.write(profile, false);
+
+    expect(written).not.toBe(profile);
+    expect(profile.specType).toEqual(['draft-mtp']);
+    expect(written.model).toBe('Qwen/Qwen3.5-4B.gguf');
+  });
+
+  it('clears the failure by turning MTP off', () => {
+    expect(prompt.unblocks(false)).toBe(true);
+    expect(prompt.unblocks(true)).toBe(false);
+    expect(prompt.unblocks(undefined)).toBe(false);
+  });
+
+  it('explains the fix while MTP is still on', () => {
+    const text = prompt.description({
+      profile: localProfile({ specType: ['draft-mtp'] }),
+    });
+
+    expect(text).toContain('Qwen Local');
+    expect(text).toContain('Multi-Token Prediction');
+    expect(text).toContain('Turn MTP off');
+  });
+
+  it('says there is nothing left to change once MTP is off', () => {
+    const text = prompt.description({ profile: localProfile() });
+
+    expect(text).toContain('nothing left to change');
+  });
+
+  it('needs the server started again, since drafting is a launch argument', () => {
+    expect(prompt.requiresReload).toBe(true);
+  });
+});
+
+describe('projector prompt', () => {
+  const prompt = PROFILE_SETTING_PROMPTS[PROJECTOR_SETTING_ID];
+
+  const mismatched = localProfile({
+    projector: 'Qwen/projectors/mmproj-BF16.gguf',
+    projectorFilename: 'mmproj-BF16.gguf',
+    mmprojOffload: true,
+  });
+
+  it('reads whether a projector is on the profile', () => {
+    expect(prompt.read(mismatched)).toBe(true);
+    expect(prompt.read(localProfile())).toBe(false);
+  });
+
+  it('removes the projector and everything that names it', () => {
+    const written = prompt.write(mismatched, false);
+
+    expect(written.projector).toBeUndefined();
+    expect(written.projectorFilename).toBeUndefined();
+    expect(written.mmprojOffload).toBeUndefined();
+    expect(prompt.read(written)).toBe(false);
+  });
+
+  it('keeps the projector when told the server is wrong', () => {
+    const written = prompt.write(mismatched, true);
+
+    expect(written.projector).toBe('Qwen/projectors/mmproj-BF16.gguf');
+    expect(written.projectorFilename).toBe('mmproj-BF16.gguf');
+  });
+
+  it('returns a copy and leaves the stored profile alone', () => {
+    const written = prompt.write(mismatched, false);
+
+    expect(written).not.toBe(mismatched);
+    expect(mismatched.projector).toBe('Qwen/projectors/mmproj-BF16.gguf');
+    expect(written.model).toBe('Qwen/Qwen3.5-4B.gguf');
+  });
+
+  it('clears the failure by removing the projector', () => {
+    expect(prompt.unblocks(false)).toBe(true);
+    expect(prompt.unblocks(true)).toBe(false);
+  });
+
+  it('names the projector it is asking about', () => {
+    const text = prompt.description({ profile: mismatched });
+
+    expect(text).toContain('mmproj-BF16.gguf');
+    expect(text).toContain('Remove it');
+  });
+
+  it('says there is nothing left to remove once it is gone', () => {
+    const text = prompt.description({ profile: localProfile() });
+
+    expect(text).toContain('nothing left to remove');
+  });
+
+  it('needs the server started again, since the projector is a launch argument', () => {
     expect(prompt.requiresReload).toBe(true);
   });
 });

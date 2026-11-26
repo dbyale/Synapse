@@ -461,6 +461,8 @@ declare global {
         error?: string;
         profile?: Profile;
         backend?: string;
+        /** Profile setting that fixes `error`, when one does. */
+        settingId?: string | null;
       }>;
       chatGetCurrentProfile: () => Promise<Profile | null>;
       getLaunchArgs: (
@@ -524,6 +526,7 @@ declare global {
         success: boolean;
         error?: string;
         profile?: Profile;
+        settingId?: string | null;
       }>;
       secretSet: (
         scope: string,
@@ -570,6 +573,7 @@ declare global {
           logs: string[];
           exitCode: number | null;
           signalCode: string | null;
+          settingId: string | null;
         }) => void,
       ) => () => void;
       removeChatListeners: () => void;

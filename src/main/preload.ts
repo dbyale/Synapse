@@ -303,6 +303,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       logs: string[];
       exitCode: number | null;
       signalCode: string | null;
+      settingId: string | null;
     }) => void,
   ) => {
     const listener = (
@@ -311,6 +312,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         logs: string[];
         exitCode: number | null;
         signalCode: string | null;
+        settingId: string | null;
       },
     ) => callback(data);
     ipcRenderer.on('chat:server-crashed', listener);

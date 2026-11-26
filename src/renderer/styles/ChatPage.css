@@ -1887,6 +1887,18 @@
   cursor: default;
 }
 
+/* Resolve opens the setting that caused the failure, so it reads as the action
+   that actually fixes something — accent like the popup's Save button. */
+.chat-error__retry--resolve {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.chat-error__retry--resolve:hover {
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--accent);
+}
+
 .chat-error__actions {
   display: flex;
   align-items: center;
