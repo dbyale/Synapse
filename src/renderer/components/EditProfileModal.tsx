@@ -177,6 +177,7 @@ import {
 } from '../utils/tooltipContent';
 import ModelSelectModal from './ModelSelectModal';
 import ProjectorSelectModal from './ProjectorSelectModal';
+import ExternalVisionSetting from './settingsShared/ExternalVisionSetting';
 import './styles/EditProfileModal.css';
 
 interface VariantData {
@@ -4920,6 +4921,8 @@ function ServerSettingsPage({
   isExternal,
   editExternalModelName,
   setEditExternalModelName,
+  editExternalVision,
+  setEditExternalVision,
   editContextSize,
   setEditContextSize,
 }: {
@@ -4956,6 +4959,8 @@ function ServerSettingsPage({
   isExternal: boolean;
   editExternalModelName: string;
   setEditExternalModelName: (v: string) => void;
+  editExternalVision: boolean | undefined;
+  setEditExternalVision: (v: boolean | undefined) => void;
   editContextSize: number | undefined;
   setEditContextSize: (v: number | undefined) => void;
 }) {
@@ -5119,6 +5124,13 @@ function ServerSettingsPage({
               Sent as the &quot;model&quot; field with every request. Required
               for OpenAI-style endpoints; llama-server ignores it.
             </div>
+          </div>
+
+          <div className="epm-section" style={{ marginTop: '20px' }}>
+            <ExternalVisionSetting
+              value={editExternalVision}
+              onChange={setEditExternalVision}
+            />
           </div>
 
           <div className="epm-section" style={{ marginTop: '20px' }}>
@@ -6661,6 +6673,12 @@ export default function EditProfileModal({
   const [editExternalModelName, setEditExternalModelName] = useState<string>(
     profile?.externalModelName ?? '',
   );
+  // Whether the external server takes image input. undefined is Auto — ask the
+  // server (/props, then /v1/models) at load; true/false is a hard override for
+  // endpoints that report nothing, like most OpenAI-style proxies.
+  const [editExternalVision, setEditExternalVision] = useState<
+    boolean | undefined
+  >(profile?.externalVision);
   useEffect(() => {
     if (!profile?.id) return undefined;
     let alive = true;
@@ -7725,6 +7743,9 @@ export default function EditProfileModal({
         editUseExternalServer && editExternalModelName.trim()
           ? editExternalModelName.trim()
           : undefined,
+      // undefined is a real value here — it means Auto — so it is only ever
+      // written for an external profile, and dropped when leaving external mode.
+      externalVision: editUseExternalServer ? editExternalVision : undefined,
       order:
         profile?.order ??
         (profiles.length === 0
@@ -8134,6 +8155,8 @@ export default function EditProfileModal({
             isExternal={editUseExternalServer}
             editExternalModelName={editExternalModelName}
             setEditExternalModelName={setEditExternalModelName}
+            editExternalVision={editExternalVision}
+            setEditExternalVision={setEditExternalVision}
             editContextSize={editContextSize}
             setEditContextSize={setEditContextSize}
           />

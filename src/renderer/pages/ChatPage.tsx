@@ -52,6 +52,7 @@ import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import MessageContent from '../components/MessageContent';
 import ImageViewer from '../components/ImageViewer';
 import ConfirmDialog from '../components/ConfirmDialog';
+import SettingPromptModal from '../components/SettingPromptModal';
 import UserInputModal from '../components/UserInputModal';
 import ProfileSelectModal from '../components/ProfileSelectModal';
 import SessionsSidebar from '../components/SessionsSidebar';
@@ -69,6 +70,10 @@ import { getToolMeta, getAllToolMetas } from '../utils/extensionData';
 import { getSourceCount } from '../utils/sources';
 import { resolveIcon } from '../components/workflows/IconPicker';
 import { resolveProfileIcon } from '../utils/profileIcon';
+import {
+  PROFILE_SETTING_PROMPTS,
+  blockedSettingId,
+} from '../utils/profileSettingPrompts';
 import {
   getMonthId,
   getLastNonZeroMonthId,
@@ -1384,6 +1389,21 @@ function getExtension(filePath: string): string {
   return filePath.split('.').pop()?.toLowerCase() ?? '';
 }
 
+// Why an image or video was refused, in words that fit the profile. An external
+// profile has no projector to load — its answer is the Image Input setting.
+function attachBlockedMessage(name: string, isExternal: boolean): string {
+  return isExternal
+    ? `${name} needs Image Input turned on in this profile's External Server settings`
+    : `${name} needs a loaded vision projector to be attached`;
+}
+
+function attachTooltipFor(canAttach: boolean, isExternal: boolean): string {
+  if (canAttach) return 'Attach images, videos, or documents';
+  if (isExternal)
+    return "Attach documents. Turn on Image Input in this profile's External Server settings to attach images and videos.";
+  return 'Attach documents';
+}
+
 function MediaAttachModal({
   onAttach,
   onAttachVideo,
@@ -1394,6 +1414,8 @@ function MediaAttachModal({
   onToastError,
   onClose,
   hasProjector,
+  isExternal,
+  onBlockedSetting,
   dragging,
 }: {
   onAttach: (dataUrl: string, name: string) => void;
@@ -1405,6 +1427,12 @@ function MediaAttachModal({
   onToastError: (message: string) => void;
   onClose: () => void;
   hasProjector: boolean;
+  isExternal: boolean;
+  /** Media that needs a setting turned on — opens that setting's prompt. */
+  // React 19 ignores defaultProps on function components, so this optional prop
+  // simply stays undefined, and the modal falls back to its plain refusal toast.
+  // eslint-disable-next-line react/require-default-props
+  onBlockedSetting?: (paths: string[]) => void;
   dragging: boolean;
 }) {
   const supportedExtensions = hasProjector
@@ -1443,6 +1471,19 @@ function MediaAttachModal({
       filters: [{ name: filterName, extensions: supportedExtensions }],
     });
     if (paths.length === 0) return;
+    // Media the profile cannot accept right now — handed to the setting prompt,
+    // which can turn the setting on and attach these same files afterwards.
+    const refusedPaths =
+      onBlockedSetting && !hasProjector
+        ? paths.filter(
+            (p) =>
+              IMAGE_EXTENSIONS_SET.has(getExtension(p)) ||
+              VIDEO_EXTENSIONS_SET.has(getExtension(p)),
+          )
+        : [];
+    if (refusedPaths.length > 0 && onBlockedSetting) {
+      onBlockedSetting(refusedPaths);
+    }
     onClose();
     for (const filePath of paths) {
       const ext = getExtension(filePath);
@@ -1450,9 +1491,9 @@ function MediaAttachModal({
       const isImage = IMAGE_EXTENSIONS_SET.has(ext);
       const isVideo = VIDEO_EXTENSIONS_SET.has(ext);
       if ((isImage || isVideo) && !hasProjector) {
-        onToastError(
-          `${filename} needs a loaded vision projector to be attached`,
-        );
+        if (!onBlockedSetting) {
+          onToastError(attachBlockedMessage(filename, isExternal));
+        }
       } else if (isVideo) {
         const uint8 = await window.electronAPI.readFileAsBuffer(filePath);
         const mime = ext === 'webm' ? 'video/webm' : 'video/mp4';
@@ -2675,9 +2716,16 @@ export default function ChatPage() {
   }, [activeSessionId]);
 
   const profileHasProjector = !!selectedProfile?.projector;
+  // An external profile has no mmproj to look at, so its Image Input setting
+  // answers before the chatHasProjector probe can: the attach button is right
+  // the moment the profile is selected instead of a beat later.
+  const externalVisionOverride = isExternalProfile
+    ? selectedProfile?.externalVision
+    : undefined;
   const canAttachImages = !!(
     projectorLoaded ||
-    (profileHasProjector && !loadError)
+    (profileHasProjector && !loadError) ||
+    externalVisionOverride === true
   );
 
   const loadProfilesFromStorage = useCallback(() => {
@@ -4427,17 +4475,98 @@ export default function ChatPage() {
     convertDocumentToPending(id, filePath, filename);
   };
 
-  const ingestFile = (file: File) => {
+  // The attach modal's two media sinks.
+  const attachImageFromDataUrl = (dataUrl: string, name: string) => {
+    const id = crypto.randomUUID();
+    setPendingMedia((prev) => [...prev, { id, type: 'image', dataUrl, name }]);
+  };
+
+  const attachVideoFile = (file: File) => {
+    const id = crypto.randomUUID();
+    setPendingMedia((prev) => [
+      ...prev,
+      { id, type: 'video', file, objectUrl: URL.createObjectURL(file) },
+    ]);
+  };
+
+  // Files the "Select from disk" picker had to refuse, re-read once the setting
+  // says the server can see them.
+  const attachRefusedPaths = async (paths: string[]) => {
+    await Promise.all(
+      paths.map(async (filePath) => {
+        const filename = filePath.split(/[/\\]/).pop() || 'file';
+        const ext = getExtension(filePath);
+        try {
+          if (IMAGE_EXTENSIONS_SET.has(ext)) {
+            const dataUrl =
+              await window.electronAPI.readFileAsDataUrl(filePath);
+            attachImageFromDataUrl(dataUrl, filename);
+          } else if (VIDEO_EXTENSIONS_SET.has(ext)) {
+            const uint8 = await window.electronAPI.readFileAsBuffer(filePath);
+            const mime = ext === 'webm' ? 'video/webm' : 'video/mp4';
+            const blob = new Blob([uint8.buffer as ArrayBuffer], {
+              type: mime,
+            });
+            attachVideoFile(new File([blob], filename, { type: mime }));
+          }
+        } catch (err: any) {
+          showErrorToast(`Could not attach ${filename}: ${err.message}`);
+        }
+      }),
+    );
+  };
+
+  // ── Setting prompt ──
+  // A refused image is the question; the setting that answers it is described in
+  // utils/profileSettingPrompts and rendered by SettingPromptModal. The refused
+  // files ride along so Save can attach them for real instead of asking the user
+  // to drag the same picture twice.
+  const [settingPrompt, setSettingPrompt] = useState<{
+    id: string;
+    files: File[];
+    paths: string[];
+  } | null>(null);
+  const [settingDraft, setSettingDraft] = useState<unknown>(undefined);
+
+  const openSettingPrompt = (
+    id: string,
+    refused: { files?: File[]; paths?: string[] } = {},
+  ) => {
+    const prompt = PROFILE_SETTING_PROMPTS[id];
+    const profile = profilesRef.current.find((p) => p.id === selectedProfileId);
+    if (!prompt || !profile) return;
+    setSettingDraft(prompt.read(profile));
+    setSettingPrompt({
+      id,
+      files: refused.files ?? [],
+      paths: refused.paths ?? [],
+    });
+  };
+
+  const closeSettingPrompt = () => {
+    const pending = settingPrompt;
+    setSettingPrompt(null);
+    setSettingDraft(undefined);
+    // Cancelling still has to explain why the file was refused.
+    pending?.files.forEach((file) =>
+      showErrorToast(attachBlockedMessage(file.name, isExternalProfile)),
+    );
+  };
+
+  // `force` skips the capability gate. Only the setting-prompt retry uses it:
+  // the profile has just been written with image input on, and canAttachImages
+  // is still this render's pre-save value.
+  const ingestFile = (file: File, force = false) => {
     const ext = getExtension(file.name);
     const isImage =
       IMAGE_EXTENSIONS_SET.has(ext) || file.type.startsWith('image/');
     const isVideo =
       VIDEO_EXTENSIONS_SET.has(ext) || file.type.startsWith('video/');
     const isDoc = DOC_EXTENSIONS_SET.has(ext);
-    if ((isImage || isVideo) && !canAttachImages) {
-      showErrorToast(
-        `${file.name} needs a loaded vision projector to be attached`,
-      );
+    if ((isImage || isVideo) && !force && !canAttachImages) {
+      const settingId = blockedSettingId(selectedProfile, isExternalProfile);
+      if (settingId) openSettingPrompt(settingId, { files: [file] });
+      else showErrorToast(attachBlockedMessage(file.name, isExternalProfile));
     } else if (isImage) {
       const reader = new FileReader();
       reader.onload = (ev) => {
@@ -4501,6 +4630,68 @@ export default function ChatPage() {
       showErrorToast(`${file.name} is unsupported`);
     }
   };
+
+  // Save writes the draft straight into the profile store, then re-applies the
+  // profile so the main process re-resolves it. The popup has none of
+  // EditProfileModal's validation in the way, which is why every entry in the
+  // registry only offers values it can vouch for.
+  const saveSettingPrompt = () => {
+    if (!settingPrompt || !selectedProfileId) return;
+    const prompt = PROFILE_SETTING_PROMPTS[settingPrompt.id];
+    if (!prompt) return;
+    const stored = JSON.parse(localStorage.getItem('profiles') || '[]');
+    if (!Array.isArray(stored)) return;
+    const updated: Profile[] = stored.map((p: Profile) =>
+      p.id === selectedProfileId ? prompt.write(p, settingDraft) : p,
+    );
+    const saved = updated.find((p) => p.id === selectedProfileId);
+    if (!saved) return;
+
+    localStorage.setItem('profiles', JSON.stringify(updated));
+    // The main process resolves this setting while the profile loads, so the
+    // loaded profile has to be re-applied. Without the force flag the load
+    // effect sees the same profile id already running and returns early.
+    if (
+      prompt.requiresReload &&
+      selectedProfileId === persistentLoadedProfileId
+    ) {
+      localStorage.setItem('forceProfileReload', selectedProfileId);
+      // A settings change, not a new chat: keep the conversation.
+      localStorage.setItem('forceProfileReloadPreserve', '1');
+    }
+    profilesRef.current = updated;
+    setProfiles(updated);
+    window.dispatchEvent(new Event('profiles-changed'));
+
+    const { files, paths } = settingPrompt;
+    setSettingPrompt(null);
+    setSettingDraft(undefined);
+
+    // Attach what was just refused, judged on the saved profile: canAttachImages
+    // is still this render's pre-save value.
+    if (prompt.unblocks(prompt.read(saved))) {
+      files.forEach((file) => ingestFile(file, true));
+      if (paths.length > 0) attachRefusedPaths(paths).catch(() => {});
+    }
+  };
+
+  // The popup itself. Built here rather than inline so the JSX below stays a
+  // single element. The popup speaks about the setting, not the file.
+  const settingPromptNode = (() => {
+    if (!settingPrompt) return null;
+    const prompt = PROFILE_SETTING_PROMPTS[settingPrompt.id];
+    if (!prompt || !selectedProfile) return null;
+    return (
+      <SettingPromptModal
+        title={prompt.title}
+        description={prompt.description({ profile: selectedProfile })}
+        onSave={saveSettingPrompt}
+        onCancel={closeSettingPrompt}
+      >
+        {prompt.render(settingDraft, setSettingDraft)}
+      </SettingPromptModal>
+    );
+  })();
 
   const collectClipboardFiles = (dt: DataTransfer | null): File[] => {
     if (!dt) return [];
@@ -5605,8 +5796,9 @@ export default function ChatPage() {
                 .map((name) => `"${getAllToolMetas()[name]?.label ?? name}"`)
                 .join(', ')}
               <br />
-              These tools require a vision model projector. Please add a
-              projector to the profile to use them.
+              {isExternalProfile
+                ? 'These tools need a model that can see. Set Image Input to Images under External Server Settings if this server supports it.'
+                : 'These tools require a vision model projector. Please add a projector to the profile to use them.'}
             </span>
             <button
               type="button"
@@ -5652,11 +5844,7 @@ export default function ChatPage() {
           )}
           <div className="chat-input-row">
             <InfoTooltip
-              content={
-                canAttachImages
-                  ? 'Attach images, videos, or documents'
-                  : 'Attach documents'
-              }
+              content={attachTooltipFor(canAttachImages, isExternalProfile)}
               hideIcon
               side="top"
             >
@@ -6059,24 +6247,14 @@ export default function ChatPage() {
 
         {showImageModal && (
           <MediaAttachModal
-            onAttach={(dataUrl, name) => {
-              const id = crypto.randomUUID();
-              setPendingMedia((prev) => [
-                ...prev,
-                { id, type: 'image', dataUrl, name },
-              ]);
-            }}
-            onAttachVideo={(file) => {
-              const id = crypto.randomUUID();
-              setPendingMedia((prev) => [
-                ...prev,
-                {
-                  id,
-                  type: 'video',
-                  file,
-                  objectUrl: URL.createObjectURL(file),
-                },
-              ]);
+            onAttach={attachImageFromDataUrl}
+            onAttachVideo={attachVideoFile}
+            onBlockedSetting={(paths) => {
+              const settingId = blockedSettingId(
+                selectedProfile,
+                isExternalProfile,
+              );
+              if (settingId) openSettingPrompt(settingId, { paths });
             }}
             onAttachTextStart={(name) => {
               const id = crypto.randomUUID();
@@ -6114,9 +6292,12 @@ export default function ChatPage() {
             onToastError={showErrorToast}
             onClose={() => setShowImageModal(false)}
             hasProjector={canAttachImages}
+            isExternal={isExternalProfile}
             dragging={pageDragging}
           />
         )}
+
+        {settingPromptNode}
 
         {imageViewerUrl && (
           <ImageViewer

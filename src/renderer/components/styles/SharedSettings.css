@@ -1,0 +1,71 @@
+/* Shared profile-setting controls (components/settingsShared).
+   Deliberately independent of EditProfileModal.css: a control that also renders
+   inside a popup cannot assume the settings page's stylesheet was ever loaded. */
+
+.ps-setting {
+  display: flex;
+  flex-direction: column;
+}
+
+.ps-setting__label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+.ps-tri-toggle {
+  display: flex;
+  gap: 6px;
+}
+
+.ps-tri-btn-wrapper {
+  flex: 1;
+}
+.ps-tri-btn-wrapper .ps-tri-btn {
+  width: 100%;
+}
+
+.ps-tri-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+}
+
+.ps-tri-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ps-tri-btn--active {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ps-setting__hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+/* Popup variant: the shell already spaces its sections. */
+.ps-setting--compact .ps-setting__label {
+  margin-bottom: 6px;
+}
+.ps-setting--compact .ps-setting__hint {
+  margin-top: 8px;
+}

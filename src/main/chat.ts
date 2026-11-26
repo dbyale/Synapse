@@ -50,6 +50,7 @@ import {
   LOCAL_API_KEY_SECRET_KEY,
   isLoopbackHost,
   normalizeCorsOrigins,
+  detectExternalVision,
 } from '../shared/externalServer';
 import {
   applyFlagPrecedence,
@@ -1640,7 +1641,8 @@ function buildActiveToolList(
 // the URL may point at any v1-compatible endpoint (llama.cpp, OpenAI, a
 // proxy), many of which expose no /health. We assume the server is ready
 // and let the first request surface real problems. ctx/vision are
-// discovered best-effort via llama.cpp's /props.
+// discovered best-effort — llama.cpp's /props first, then the OpenAI-style
+// /v1/models — and either answer can be overridden on the profile.
 
 // Used when neither /props nor the profile give a context window (e.g. a
 // plain OpenAI endpoint). Conservative so context-shift stays safe.
@@ -1695,21 +1697,39 @@ async function loadExternalProfile(
   // via /props; otherwise a conservative default. Generic v1 servers
   // (OpenAI, proxies) 404 on /props — that is expected.
   let n_ctx: number | null = null;
-  let vision = false;
+  let props: unknown = null;
   try {
     const res = await fetch(`${baseUrl}/props`, {
       headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
       signal: AbortSignal.timeout(5000),
     });
-    if (res.ok) {
-      const props = await res.json();
-      const propsCtx = props?.default_generation_settings?.n_ctx;
-      if (typeof propsCtx === 'number' && propsCtx > 0) n_ctx = propsCtx;
-      vision = props?.modalities?.vision === true;
-    }
+    if (res.ok) props = await res.json();
+    const propsCtx = (props as any)?.default_generation_settings?.n_ctx;
+    if (typeof propsCtx === 'number' && propsCtx > 0) n_ctx = propsCtx;
   } catch {
     // /props unsupported — fine.
   }
+
+  // Image input: /props is authoritative whenever it names a modality, so
+  // /v1/models is only worth a second request for servers that stayed silent
+  // (OpenAI, most proxies — they 404 on /props). The profile's Image Input
+  // setting skips discovery outright: it is how an endpoint that reports
+  // nothing, or reports the wrong thing, gets the right answer.
+  let models: unknown = null;
+  if (profile.externalVision === undefined && !(props as any)?.modalities) {
+    try {
+      const res = await fetch(`${baseUrl}/v1/models`, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) models = await res.json();
+    } catch {
+      // /v1/models unsupported — fine.
+    }
+  }
+  const vision =
+    profile.externalVision ??
+    detectExternalVision(props, models, profile.externalModelName);
 
   currentContextSize =
     profile.contextSize ?? n_ctx ?? EXTERNAL_DEFAULT_CONTEXT_SIZE;

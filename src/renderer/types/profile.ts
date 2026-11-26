@@ -303,6 +303,14 @@ export interface Profile {
    * Required by OpenAI-style endpoints; llama.cpp servers ignore it.
    */
   externalModelName?: string;
+  /**
+   * Whether the external server accepts image input, overriding Synapse's
+   * best-effort discovery (/props, then /v1/models). Left undefined for
+   * Auto: llama.cpp reports its vision modality, OpenAI-style endpoints
+   * report it through /v1/models, and a server that reports nothing is
+   * treated as text-only until you say otherwise here.
+   */
+  externalVision?: boolean;
   order: number;
   createdAt: number;
 }

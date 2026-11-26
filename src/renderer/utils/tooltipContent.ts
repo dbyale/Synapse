@@ -509,6 +509,29 @@ export const EXTERNAL_CTX_TOOLTIP = [
   "Set it to the server's actual limit for endpoints that do not report one (OpenAI: e.g. 128000).",
 ];
 
+export const EXTERNAL_VISION_TOOLTIP = [
+  'Whether this server can be sent images — decides if you can attach images and videos in chat.',
+  'Synapse asks the server when the profile loads, and falls back to treating it as text-only when the server says nothing.',
+  'Override it here when the server cannot be asked, or answers wrongly.',
+];
+
+export const EXTERNAL_VISION_AUTO_TOOLTIP = [
+  'Ask the server when the profile loads.',
+  'llama.cpp reports its vision modality on /props; OpenAI-style endpoints report image input on /v1/models.',
+  'A server that answers neither — many proxies, and most hosted APIs — is treated as text-only until you choose here.',
+];
+
+export const EXTERNAL_VISION_ON_TOOLTIP = [
+  'Always allow images and videos for this profile, even if the server reports no vision.',
+  'Use it for endpoints Synapse cannot interrogate, such as gpt-4o behind a proxy.',
+  'The server still has to accept the image; a model that cannot see one answers oddly or rejects the request.',
+];
+
+export const EXTERNAL_VISION_OFF_TOOLTIP = [
+  'Never allow images or videos for this profile — documents only.',
+  'Overrides a server that claims vision but cannot actually use it.',
+];
+
 // ── CORS (Server Settings) ──
 
 export const CORS_ORIGINS_TOOLTIP = [

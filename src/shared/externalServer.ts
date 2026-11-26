@@ -73,6 +73,74 @@ export function isLoopbackHost(host: string): boolean {
   return /^127(\.\d{1,3}){3}$/.test(h);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * True/false when /props stated a modality, undefined when it stayed silent —
+ * which is what lets the caller fall back to /v1/models.
+ */
+function visionFromProps(props: unknown): boolean | undefined {
+  if (!isRecord(props)) return undefined;
+  const { modalities } = props;
+  if (isRecord(modalities) && typeof modalities.vision === 'boolean')
+    return modalities.vision;
+  if (Array.isArray(modalities))
+    return modalities.some(
+      (m) => m === 'vision' || (isRecord(m) && m.type === 'vision'),
+    );
+  return undefined;
+}
+
+/** Same three-state answer for an OpenAI-style /v1/models payload. */
+function visionFromModels(
+  models: unknown,
+  modelId?: string,
+): boolean | undefined {
+  const data =
+    isRecord(models) && Array.isArray(models.data) ? models.data : [];
+  const entries = data.filter(isRecord);
+  if (entries.length === 0) return undefined;
+  // A router-mode server lists every model it can serve; only the one this
+  // profile names says anything about the model we will actually hit.
+  const named = modelId ? entries.filter((e) => e.id === modelId) : [];
+  const pool = named.length > 0 ? named : entries;
+  const inputModalities = (entry: Record<string, unknown>): unknown => {
+    const architecture = isRecord(entry.architecture) ? entry.architecture : {};
+    return architecture.input_modalities ?? entry.input_modalities;
+  };
+  if (!pool.some((e) => Array.isArray(inputModalities(e)))) return undefined;
+  return pool.some((e) =>
+    (inputModalities(e) as unknown[]).some(
+      (m) => typeof m === 'string' && m.toLowerCase() === 'image',
+    ),
+  );
+}
+
+/**
+ * Does this external server take image input?
+ *
+ * llama.cpp answers on /props with `{"modalities": {"vision": bool}}`; the
+ * README calls modalities "the list of supported modalities", and some builds
+ * and proxies emit the array form `["vision"]`, so both are read. Servers with
+ * nothing to say about /props (OpenAI, most proxies) are asked through the
+ * OpenAI-style /v1/models `architecture.input_modalities` instead, matched
+ * against the profile's model id when a server hosts several.
+ *
+ * Unknown is false: an image the endpoint refuses arrives as an opaque 400, so
+ * the profile's Image Input setting is the deliberate override.
+ */
+export function detectExternalVision(
+  props: unknown,
+  models?: unknown,
+  modelId?: string,
+): boolean {
+  const fromProps = visionFromProps(props);
+  if (fromProps !== undefined) return fromProps;
+  return visionFromModels(models, modelId) === true;
+}
+
 /**
  * Validate + normalize a user-entered --cors-origins list. llama.cpp matches
  * this against browser Origin headers, so only '*', the documented special
