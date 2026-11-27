@@ -9,6 +9,7 @@ import type {
   ExtensionSettingsDef,
   SettingsBag,
 } from '../shared/extensionSettings';
+import type { FailureLog } from '../shared/serverErrors';
 
 export type BinaryKind = 'backend' | 'python';
 
@@ -583,7 +584,7 @@ declare global {
         sessionId: string,
       ) => Promise<{ used: number; total: number }>;
       chatContextSize: () => Promise<{ contextSize: number | null }>;
-      chatGetServerLog: () => Promise<string>;
+      chatGetFailureLog: () => Promise<FailureLog>;
 
       chatCumulativeTokenUsage: () => Promise<{
         totalInputTokens: number;

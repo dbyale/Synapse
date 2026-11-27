@@ -55,6 +55,7 @@ import {
 import {
   matchKnownServerErrors,
   serverErrorSettingId,
+  type FailureLog,
 } from '../shared/serverErrors';
 import {
   applyFlagPrecedence,
@@ -241,6 +242,33 @@ function getServerErrorSettingId(): string | null {
   return serverErrorSettingId(lastServerStderr);
 }
 
+// ── The log behind "See Full Log" ────────────────────────────────
+// The chat page's error card offers the full log of whatever just failed, and
+// "failed" happens in two very different places. A launch that dies in the
+// memory optimizer never spawns llama-server, so that server buffer holds
+// either nothing or the previous model's output — and the button used to show
+// exactly that under a fit failure. The main process knows which tool actually
+// failed, so it remembers the log here as each failure happens and the renderer
+// asks for that one.
+let lastFailureLog: FailureLog = { source: 'server', text: '' };
+
+function rememberFailureLog(log: FailureLog): void {
+  lastFailureLog = log;
+}
+
+/**
+ * The log for a failure in the optimizer stage: the llama-fit-params run when a
+ * run failed, otherwise what that stage had to say (a missing estimator binary,
+ * an unreadable GGUF). Never the server buffer — no server was ever started.
+ */
+export function fitFailureLog(error: any): FailureLog {
+  const fitLog =
+    typeof error?.fitLog === 'string' && error.fitLog
+      ? error.fitLog
+      : error?.message || '';
+  return { source: 'fit', text: fitLog };
+}
+
 /**
  * A startup failure whose message the chat page can show, tagged with the
  * setting that fixes it (null when none does). Tagged rather than subclassed:
@@ -250,6 +278,7 @@ function getServerErrorSettingId(): string | null {
 function serverStartupError(message: string): Error {
   const error = new Error(message) as Error & { settingId?: string | null };
   error.settingId = getServerErrorSettingId();
+  rememberFailureLog({ source: 'server', text: lastServerStderr });
   return error;
 }
 
@@ -276,8 +305,16 @@ export function setServerCrashCallback(
   emitServerCrash = cb;
 }
 
-export function getServerLog(): string {
-  return lastServerStderr;
+/**
+ * The log the chat page opens when the error card's button is clicked. A fit
+ * failure is answered from its snapshot — no buffer keeps the estimator's
+ * output once the run is gone. Everything else is the server's own stderr,
+ * read live: a startup timeout leaves the process running and still writing.
+ */
+export function getFailureLog(): FailureLog {
+  return lastFailureLog.source === 'fit' && lastFailureLog.text
+    ? lastFailureLog
+    : { source: 'server', text: lastServerStderr };
 }
 
 const sessions = new Map<string, SessionStream>();
@@ -1790,6 +1827,9 @@ export async function loadProfile(
 
   try {
     console.log('[chat] Loading Profile:', profile.name);
+    // This attempt owns the error card now: the log its failure produces
+    // replaces whatever the previous attempt left on the button.
+    lastFailureLog = { source: 'server', text: '' };
     // Register this profile's per-extension settings overrides so tool calls
     // resolve defaults ⊕ overrides. Unknown and non-perProfile keys are
     // stripped in the main process, never trusted from the renderer.
@@ -1973,7 +2013,14 @@ export async function loadProfile(
           requestedCtx,
           fullProjectorPath,
           profile,
-        );
+        ).catch((error: any) => {
+          // Nothing was spawned, so the server buffer cannot explain this.
+          // Remember the estimator's own run before the outer catch turns it
+          // into the error card. A superseded solve is not a failure at all.
+          if (!(error instanceof FitCancelledError))
+            rememberFailureLog(fitFailureLog(error));
+          throw error;
+        });
         result = optResult;
         (profile as any).layers = optResult.ngl;
         (profile as any).contextSize = optResult.ctx;
@@ -2123,6 +2170,9 @@ export async function loadProfile(
               'Tail:\n',
               logs.join('\n'),
             );
+            // The card on screen is now this crash, so its log button has to
+            // follow the server rather than whatever failed earlier.
+            rememberFailureLog({ source: 'server', text: lastServerStderr });
             emitServerCrash?.({
               logs,
               exitCode: code,

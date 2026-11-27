@@ -67,6 +67,20 @@ export interface ServerErrorMatch {
 }
 
 /**
+ * Which tool's output explains the failure the chat page is showing. A launch
+ * that dies in the memory optimizer never reaches llama-server, so its stderr
+ * buffer holds either nothing or the previous run — the llama-fit-params log is
+ * the one that explains that failure. The main process picks, since that is
+ * where the failure happened; the renderer only uses `source` to label the modal.
+ */
+export type FailureLogSource = 'fit' | 'server';
+
+export interface FailureLog {
+  source: FailureLogSource;
+  text: string;
+}
+
+/**
  * Every known failure in this log, in table order. Captures (architecture,
  * filepath) are interpolated into the message; the raw log stays available
  * through the See Full Log button.

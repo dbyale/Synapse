@@ -705,8 +705,8 @@ export function registerIpcHandlers(win: BrowserWindow): void {
     return chatService.getServerStatus();
   });
 
-  ipcMain.handle('chat:getServerLog', () => {
-    return chatService.getServerLog();
+  ipcMain.handle('chat:getFailureLog', () => {
+    return chatService.getFailureLog();
   });
 
   ipcMain.handle('chat:reloadProfile', async (event) => {

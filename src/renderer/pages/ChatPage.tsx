@@ -84,6 +84,8 @@ import {
 import type { UsageStore } from '../utils/usage';
 import '../styles/ChatPage.css';
 
+import type { FailureLog } from '../../shared/serverErrors';
+
 import type {
   GenerationStatsData,
   MediaDisplayItem,
@@ -1631,8 +1633,10 @@ export default function ChatPage() {
   const [loadErrorSettingId, setLoadErrorSettingId] = useState<string | null>(
     null,
   );
-  const [showLogModal, setShowLogModal] = useState(false);
-  const [fullServerLog, setFullServerLog] = useState('');
+  // The log behind the error card's "See Full Log" button, plus the tool that
+  // wrote it: llama-server for a startup failure, llama-fit-params when the
+  // load died in the optimizer and no server ever started.
+  const [failureLog, setFailureLog] = useState<FailureLog | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [chatErrors, setChatErrors] = useState<
     { message: string; id: string }[]
@@ -4531,8 +4535,7 @@ export default function ChatPage() {
   // Resolve saves a setting and then retries through this same handleRetry.
   const handleRetry = async () => {
     setLoadError(null);
-    setShowLogModal(false);
-    setFullServerLog('');
+    setFailureLog(null);
     manualStartRequestedRef.current = true;
     preserveSessionOnNextLoadRef.current = true;
     setIsServerOnline(true);
@@ -4551,11 +4554,12 @@ export default function ChatPage() {
   const handleOpenFullLog = async () => {
     setLogLoading(true);
     try {
-      const log = await window.electronAPI.chatGetServerLog();
-      setFullServerLog(log || '');
-      setShowLogModal(true);
+      // The main process picks: this failure's own log, whether it came from
+      // the server or from the optimizer run that preceded it.
+      const log = await window.electronAPI.chatGetFailureLog();
+      setFailureLog(log || { source: 'server', text: '' });
     } catch {
-      setFullServerLog('');
+      setFailureLog(null);
     } finally {
       setLogLoading(false);
     }
@@ -6367,10 +6371,11 @@ export default function ChatPage() {
           />
         )}
 
-        {showLogModal && (
+        {failureLog && (
           <ServerLogModal
-            log={fullServerLog}
-            onClose={() => setShowLogModal(false)}
+            log={failureLog.text}
+            source={failureLog.source}
+            onClose={() => setFailureLog(null)}
           />
         )}
 

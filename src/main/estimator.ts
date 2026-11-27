@@ -501,11 +501,96 @@ export function endFitRun(id: number): void {
   fitRuns.delete(id);
 }
 
-function fitFailure(args: string[], reason: string, stderrTail: string): Error {
-  return new Error(
-    `llama-fit-params failed (${args.join(' ')}): ${reason}${
-      stderrTail ? `\n${stderrTail}` : ''
-    }`,
+/**
+ * A llama-fit-params run that failed. `message` carries only the stderr tail —
+ * the chat page's error card has room for a few lines — while `fitLog` carries
+ * the run in full, so the card's "See Full Log" button can show the estimator's
+ * output instead of a llama-server log that never started.
+ */
+export interface FitRunFailure extends Error {
+  fitLog: string;
+}
+
+// Chars of each stream kept for the full-log modal. Enough for a whole
+// llama-fit-params run (device tables, per-tensor summaries) without shipping
+// tens of megabytes over IPC.
+const FIT_LOG_TAIL = 20_000;
+
+function tailOf(text: string, limit: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > limit ? `…\n${trimmed.slice(-limit)}` : trimmed;
+}
+
+/**
+ * The whole llama-fit-params run, as the log modal shows it: the command line
+ * that was asked for, then what the process wrote. Kept apart from the failure
+ * message, which only has room for the stderr tail.
+ */
+export function formatFitLog(
+  fitPath: string,
+  args: string[],
+  stdout: string,
+  stderr: string,
+): string {
+  const sections = [`$ ${[fitPath, ...args].join(' ')}`];
+  if (stdout.trim())
+    sections.push('', '--- stdout ---', tailOf(stdout, FIT_LOG_TAIL));
+  if (stderr.trim())
+    sections.push('', '--- stderr ---', tailOf(stderr, FIT_LOG_TAIL));
+  return sections.join('\n');
+}
+
+/**
+ * Attaches the full failing run to an estimator error, so the chat page can
+ * show it: nothing else can reconstruct the run once the child is gone.
+ */
+function asFitRunFailure(
+  error: Error,
+  fitPath: string,
+  args: string[],
+  stdout: string,
+  stderr: string,
+): FitRunFailure {
+  const failure = error as FitRunFailure;
+  failure.fitLog = formatFitLog(fitPath, args, stdout, stderr);
+  return failure;
+}
+
+/**
+ * Runs a parse step over a finished probe so an unusable answer still carries
+ * the run that produced it: llama-server never started, and this output is the
+ * only log that explains the failure.
+ */
+function withFitLog<T>(
+  run: { stdout: string; stderr: string },
+  fitPath: string,
+  args: string[],
+  parse: () => T,
+): T {
+  try {
+    return parse();
+  } catch (error: any) {
+    throw asFitRunFailure(error, fitPath, args, run.stdout, run.stderr);
+  }
+}
+
+function fitFailure(
+  fitPath: string,
+  args: string[],
+  reason: string,
+  stdout: string,
+  stderr: string,
+): Error {
+  return asFitRunFailure(
+    new Error(
+      `llama-fit-params failed (${args.join(' ')}): ${reason}${
+        stderr ? `\n${stderr.slice(-4000)}` : ''
+      }`,
+    ),
+    fitPath,
+    args,
+    stdout,
+    stderr,
   );
 }
 
@@ -546,7 +631,9 @@ async function runFit(
       if (stderr.length < 16 * MiB) stderr += d.toString();
     });
     child.on('error', (err: Error) => {
-      finish(() => reject(fitFailure(args, err.message, stderr.slice(-4000))));
+      finish(() =>
+        reject(fitFailure(fitPath, args, err.message, stdout, stderr)),
+      );
     });
     child.on('close', (code: number | null) => {
       if (rec?.cancelled) {
@@ -555,15 +642,19 @@ async function runFit(
         finish(() =>
           reject(
             fitFailure(
+              fitPath,
               args,
               `timed out after ${timeoutMs}ms (estimator timeout setting)`,
-              stderr.slice(-4000),
+              stdout,
+              stderr,
             ),
           ),
         );
       } else if (code !== 0) {
         finish(() =>
-          reject(fitFailure(args, `exit code ${code}`, stderr.slice(-4000))),
+          reject(
+            fitFailure(fitPath, args, `exit code ${code}`, stdout, stderr),
+          ),
         );
       } else {
         finish(() => resolve({ stdout, stderr }));
@@ -848,8 +939,8 @@ async function probeAt(
   if (opts.tensorSplit) args.push('-ts', opts.tensorSplit);
   if (opts.overrides) args.push('-ot', opts.overrides);
   args.push('--fit-print', 'on');
-  const { stdout } = await runFit(fitPath, args, opts.runId);
-  const r = parseFitPrint(stdout);
+  const run = await runFit(fitPath, args, opts.runId);
+  const r = withFitLog(run, fitPath, args, () => parseFitPrint(run.stdout));
   return {
     ctx,
     devices: r.devices,
@@ -1291,8 +1382,10 @@ async function fitWithFitter(
     pushIfSupported(fitArgs, prep.supported, '--device', prep.deviceArg);
   }
   fitArgs.push('--fit', 'on', '--fit-target', marginsForCli(prep.marginsMiB));
-  const { stdout } = await runFit(prep.fitPath, fitArgs, runId);
-  const fitted = parseFittedArgs(stdout);
+  const run = await runFit(prep.fitPath, fitArgs, runId);
+  const fitted = withFitLog(run, prep.fitPath, fitArgs, () =>
+    parseFittedArgs(run.stdout),
+  );
   // The fitter echoes -ngl -1 (the full-offload sentinel) when everything fits
   // untouched; the profile and the UI want the layer count.
   const ngl = fitted.ngl < 0 ? prep.model.fullOffloadNgl : fitted.ngl;

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import type { MemoryEstimate, Profile } from '../renderer/types/profile';
+import type { FailureLog } from '../shared/serverErrors';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // Environment. Mirrors the main-process dev check (menu.ts, main.ts):
@@ -334,8 +335,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   chatContextSize: (): Promise<{ contextSize: number | null }> =>
     ipcRenderer.invoke('chat:contextSize'),
 
-  chatGetServerLog: (): Promise<string> =>
-    ipcRenderer.invoke('chat:getServerLog'),
+  chatGetFailureLog: (): Promise<FailureLog> =>
+    ipcRenderer.invoke('chat:getFailureLog'),
 
   openModelsFolder: () => ipcRenderer.invoke('open-models-folder'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),

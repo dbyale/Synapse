@@ -1,13 +1,34 @@
 import { KeyboardEvent, MouseEvent, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
+import type { FailureLogSource } from '../../shared/serverErrors';
 import './styles/ServerLogModal.css';
 
 interface ServerLogModalProps {
   log: string;
+  /**
+   * Which tool wrote the log. A launch that fails in the memory optimizer never
+   * starts llama-server, so the log the chat page opens is the estimator's, and
+   * the heading has to say so rather than blaming a server that never ran.
+   */
+  source: FailureLogSource;
   onClose: () => void;
 }
 
-export default function ServerLogModal({ log, onClose }: ServerLogModalProps) {
+const LOG_HEADINGS: Record<FailureLogSource, string> = {
+  server: 'Server Log',
+  fit: 'Optimizer Log (llama-fit-params)',
+};
+
+const LOG_ARIA_LABELS: Record<FailureLogSource, string> = {
+  server: 'Full server log',
+  fit: 'Full optimizer log',
+};
+
+export default function ServerLogModal({
+  log,
+  source,
+  onClose,
+}: ServerLogModalProps) {
   const [copied, setCopied] = useState(false);
 
   const handleOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -43,10 +64,10 @@ export default function ServerLogModal({ log, onClose }: ServerLogModalProps) {
         className="slm-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Full server log"
+        aria-label={LOG_ARIA_LABELS[source]}
       >
         <div className="slm-header">
-          <h2>Server Log</h2>
+          <h2>{LOG_HEADINGS[source]}</h2>
           <button
             type="button"
             className="slm-close"
@@ -57,7 +78,7 @@ export default function ServerLogModal({ log, onClose }: ServerLogModalProps) {
           </button>
         </div>
         <div className="slm-body">
-          <pre className="slm-log">{log}</pre>
+          <pre className="slm-log">{log || '(no output captured)'}</pre>
         </div>
         <div className="slm-footer">
           <button
