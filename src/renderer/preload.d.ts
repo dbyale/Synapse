@@ -9,6 +9,11 @@ import type {
   ExtensionSettingsDef,
   SettingsBag,
 } from '../shared/extensionSettings';
+import type {
+  McpServerConfig,
+  McpServerView,
+  McpTransportKind,
+} from '../shared/mcp';
 import type { FailureLog } from '../shared/serverErrors';
 
 export type BinaryKind = 'backend' | 'python';
@@ -770,6 +775,9 @@ declare global {
             // Server-computed from hardcoded allowlists (extensionTypes.ts).
             // Never trust manifest.json for this.
             official?: boolean;
+            // Server-computed: set on the virtual extension a connected MCP
+            // server contributes. Never comes from manifest.json.
+            mcpServerId?: string;
             iconSvgData?: string;
             hasSettings?: boolean;
             settings?: ExtensionSettingsDef;
@@ -864,6 +872,37 @@ declare global {
         id: string,
         settings: SettingsBag,
       ) => Promise<{ success: boolean; error?: string }>;
+
+      // ── MCP servers API ──
+      // Values of a server's env vars / headers never come back to the
+      // renderer: `secretsSet` lists the names that have a stored value.
+      mcpList: () => Promise<McpServerView[]>;
+      mcpAdd: (
+        input: Partial<McpServerConfig> & { name: string; transport: string },
+        secrets?: Record<string, string>,
+      ) => Promise<{ success: boolean; id?: string; error?: string }>;
+      mcpUpdate: (
+        id: string,
+        input: Partial<McpServerConfig> & { name: string; transport: string },
+        secrets?: Record<string, string>,
+      ) => Promise<{ success: boolean; error?: string }>;
+      mcpRemove: (id: string) => Promise<{ success: boolean; error?: string }>;
+      mcpSetEnabled: (
+        id: string,
+        enabled: boolean,
+      ) => Promise<{ success: boolean; error?: string }>;
+      mcpConnect: (id: string) => Promise<{ success: boolean; error?: string }>;
+      mcpDisconnect: (id: string) => Promise<{ success: boolean }>;
+      mcpRefreshTools: (id: string) => Promise<{
+        success: boolean;
+        error?: string;
+      }>;
+      mcpSetSecret: (
+        id: string,
+        key: string,
+        value: string,
+      ) => Promise<{ success: boolean; error?: string; unencrypted?: boolean }>;
+      onMcpChanged: (callback: () => void) => () => void;
     };
   }
 }

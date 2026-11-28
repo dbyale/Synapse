@@ -7,12 +7,24 @@ import SettingsPage from './pages/SettingsPage';
 import ProfilesPage from './pages/ProfilesPage';
 import WorkflowsPage from './pages/WorkflowPage';
 import ExtensionsPage from './pages/ExtensionsPage';
-import { fetchExtensionData } from './utils/extensionData';
+import {
+  fetchExtensionData,
+  invalidateCache as invalidateExtensionCache,
+} from './utils/extensionData';
+import { subscribeMcpServers } from './utils/mcpServers';
 import Onboarding from './onboarding/Onboarding';
 
 export default function App() {
   useEffect(() => {
     fetchExtensionData();
+    // A connected MCP server contributes its tools through the extension
+    // registry, and it can connect (or drop) while any page is open. Re-read the
+    // cached tool list whenever the main process says the registry changed so a
+    // profile's Tools picker and the chat see the same tools the model does.
+    return subscribeMcpServers(() => {
+      invalidateExtensionCache();
+      fetchExtensionData();
+    });
   }, []);
 
   useEffect(() => {

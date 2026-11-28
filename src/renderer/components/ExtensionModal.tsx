@@ -2,6 +2,7 @@ import {
   useState,
   MouseEvent,
   KeyboardEvent,
+  ReactNode,
   useCallback,
   useEffect,
 } from 'react';
@@ -159,6 +160,15 @@ function SettingsTab({
 interface ExtensionModalProps {
   extension: ExtensionInfo;
   onClose: () => void;
+  /**
+   * Replaces the schema-driven "Default settings" tab. An MCP server's settings
+   * are its connection (not a list of typed options), so the Extensions page
+   * hands in the server form and the tab keeps the same place and chrome.
+   */
+  settingsSlot?: ReactNode;
+  /** Label of that tab, when a slot replaces the schema form. */
+  settingsLabel?: string;
+  initialTab?: 'tools' | 'settings';
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -355,8 +365,11 @@ function ToolDetail({ tool, onBack }: { tool: ToolEntry; onBack: () => void }) {
 export default function ExtensionModal({
   extension,
   onClose,
+  settingsSlot,
+  settingsLabel,
+  initialTab,
 }: ExtensionModalProps) {
-  const [tab, setTab] = useState<'tools' | 'settings'>('tools');
+  const [tab, setTab] = useState<'tools' | 'settings'>(initialTab ?? 'tools');
   const [selectedTool, setSelectedTool] = useState<ToolEntry | null>(null);
   const [showRestartDialog, setShowRestartDialog] = useState(false);
 
@@ -494,14 +507,16 @@ export default function ExtensionModal({
               <Puzzle size={14} />
               Tools ({tools.length})
             </button>
-            {extension.manifest.hasSettings && (
+            {(extension.manifest.hasSettings || settingsSlot) && (
               <button
                 type="button"
                 className={`em-tab${tab === 'settings' ? ' em-tab--active' : ''}`}
                 onClick={() => setTab('settings')}
               >
                 <Settings size={14} />
-                Default settings
+                {settingsSlot
+                  ? (settingsLabel ?? 'Settings')
+                  : 'Default settings'}
               </button>
             )}
           </div>
@@ -570,18 +585,23 @@ export default function ExtensionModal({
                   )}
                 </div>
               ))}
-            {tab === 'settings' && extension.manifest.settings && (
-              <SettingsTab
-                extensionId={extension.manifest.id}
-                schema={extension.manifest.settings}
-                onSaved={handleSettingsSaved}
-              />
-            )}
-            {tab === 'settings' && !extension.manifest.settings && (
-              <div className="em-empty">
-                This extension does not declare any settings.
-              </div>
-            )}
+            {tab === 'settings' && settingsSlot}
+            {tab === 'settings' &&
+              !settingsSlot &&
+              extension.manifest.settings && (
+                <SettingsTab
+                  extensionId={extension.manifest.id}
+                  schema={extension.manifest.settings}
+                  onSaved={handleSettingsSaved}
+                />
+              )}
+            {tab === 'settings' &&
+              !settingsSlot &&
+              !extension.manifest.settings && (
+                <div className="em-empty">
+                  This extension does not declare any settings.
+                </div>
+              )}
           </div>
         </div>
       </div>

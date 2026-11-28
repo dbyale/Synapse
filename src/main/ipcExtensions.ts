@@ -1,6 +1,7 @@
 /* eslint-disable import/prefer-default-export */
 import { ipcMain, dialog, BrowserWindow, shell } from 'electron';
 import { getExtensionRegistry } from './extensionRegistry';
+import { isMcpExtensionId } from '../shared/mcp';
 import {
   getExtensionDefaults,
   setExtensionDefaults,
@@ -64,8 +65,15 @@ export function registerExtensionIpcHandlers(): void {
   ipcMain.handle(
     'extensions:toggle',
     (_event, id: string, enabled: boolean) => {
-      registry.setExtensionEnabled(id, enabled);
-      return { success: true };
+      const success = registry.setExtensionEnabled(id, enabled);
+      return success
+        ? { success: true }
+        : {
+            success: false,
+            error: isMcpExtensionId(id)
+              ? 'Use the MCP Servers section to enable or disable a server'
+              : `Extension "${id}" not found`,
+          };
     },
   );
 

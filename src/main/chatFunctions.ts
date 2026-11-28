@@ -15,8 +15,20 @@ type ChatFunctionDef = {
   extensionId?: string;
 };
 
-export function createChatFunctions() {
+/**
+ * The tool table is rebuilt only when the registry says it changed. A profile
+ * load can therefore ask for it on every load — which is what lets a server
+ * connected minutes ago show up without restarting the app — without paying the
+ * rebuild cost each time.
+ */
+let cached: Record<string, ChatFunctionDef> | null = null;
+let cachedRevision = -1;
+
+export function createChatFunctions(): Record<string, ChatFunctionDef> {
   const registry = getExtensionRegistry();
+  const revision = registry.getToolsRevision();
+  if (cached && revision === cachedRevision) return cached;
+
   const allTools = registry.getAllTools();
   const owners = registry.getToolOwners();
   const result: Record<string, ChatFunctionDef> = {};
@@ -31,5 +43,8 @@ export function createChatFunctions() {
       extensionId: owners[name],
     };
   }
+
+  cached = result;
+  cachedRevision = revision;
   return result;
 }

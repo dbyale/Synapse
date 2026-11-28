@@ -22,6 +22,9 @@ export type ExtensionInfo = {
     builtIn: boolean;
     // Server-computed from hardcoded allowlists. Never set from manifest.json.
     official?: boolean;
+    // Server-computed: the virtual extension a connected MCP server provides.
+    // Those are rendered and managed by the MCP Servers section, not here.
+    mcpServerId?: string;
     iconSvgData?: string;
     hasSettings?: boolean;
     // Authored by the extension itself (validated by the registry). Drives the
@@ -92,6 +95,17 @@ export function isOfficialExtension(manifest: { official?: boolean }): boolean {
   // Server-computed flag only — never infer from id or manifest.json content.
   // True for addable officials AND built-ins (built-ins show the badge visually only).
   return manifest.official === true;
+}
+
+/**
+ * True for the virtual extension a connected MCP server contributes. Those are
+ * listed and managed in the page's MCP Servers section, so they must never
+ * appear in the extension grids (or be removable through the generic path).
+ */
+export function isMcpExtension(manifest: {
+  mcpServerId?: string;
+}): boolean {
+  return manifest.mcpServerId !== undefined;
 }
 
 export function isAddableOfficialExtension(manifest: {

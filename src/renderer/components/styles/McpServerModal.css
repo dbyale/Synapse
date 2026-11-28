@@ -1,0 +1,272 @@
+/* MCP server editor. Only the popup chrome and the few layout rules this form
+   needs live here; every control reuses the extension settings editor's .esf-*
+   classes (styles/ExtensionSettingsForm.css) and the icon button copies the
+   profile editor's avatar button, so nothing here is invented styling. */
+
+.msm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  padding: 24px;
+}
+
+.msm-dialog {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 640px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+}
+
+/* ── Header ───────────────────────────────────────────────────── */
+
+.msm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.msm-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.msm-header-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+.msm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.msm-subtitle {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.msm-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.msm-close:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+/* ── Body ─────────────────────────────────────────────────────── */
+
+.msm-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+}
+
+/* The form is also rendered inside an extension popup (.em-body), which supplies
+   its own padding — so the form itself never does. */
+.msm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.msm-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(243, 139, 168, 0.4);
+  border-radius: var(--radius-md);
+  background: rgba(243, 139, 168, 0.08);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.msm-error svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* ── Name + icon ──────────────────────────────────────────────── */
+
+.msm-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.msm-name-row .esf-field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Same button the profile editor uses to open the icon picker. */
+.msm-icon-avatar {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.msm-icon-avatar:hover {
+  border-color: var(--accent);
+  background: rgba(37, 99, 235, 0.14);
+}
+
+.msm-icon-avatar:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* Name + value of one variable share a line: the name is a key, the value prose. */
+.msm-secret-row > .esf-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.msm-secret-row > .esf-input:first-child {
+  flex: 0 0 45%;
+}
+
+/* ── Transport ────────────────────────────────────────────────── */
+
+.msm-choices {
+  display: flex;
+  gap: 6px;
+}
+
+.msm-choice {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+}
+
+.msm-choice:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.msm-choice--active {
+  border-color: var(--accent);
+  background: rgba(137, 180, 250, 0.15);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* ── Actions ──────────────────────────────────────────────────── */
+
+.msm-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.msm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.msm-toggle input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* The auto-save report belongs with the control it describes, and its right
+   margin is what keeps the dismiss button at the right edge. */
+.msm-status {
+  margin-right: auto;
+}
+
+/* Sized like ConfirmDialog's actions, which sizes the global .btn-secondary
+   class the same way. */
+.msm-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.msm-actions .btn-secondary {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.msm-actions .btn-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(37, 99, 235, 0.06);
+}

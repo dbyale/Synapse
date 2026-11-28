@@ -19,6 +19,7 @@ import { sweepBackendScratch } from './binaryDownloads';
 import { getBackendDir } from './backendPaths';
 import { loadSettings } from './settings';
 import { shutdownAllSandboxes } from './functions/sandboxRunner';
+import { getMcpManager } from './mcpManager';
 import { cleanupPartFiles } from '../renderer/utils/models';
 
 // Suppress llhttp parser assertion errors from HTTP connection teardown
@@ -168,6 +169,15 @@ app.on('before-quit', async () => {
   if (result.errors.length > 0) {
     console.warn('[app] Sandbox shutdown errors:', result.errors);
   }
+
+  // Connected MCP servers are child processes (stdio) or live HTTP sessions.
+  // Without this, quitting windows leaves orphaned `npx`/`uvx` servers behind.
+  console.log('[app] Disconnecting MCP servers...');
+  try {
+    await getMcpManager().shutdownAll();
+  } catch (error) {
+    console.warn('[app] MCP shutdown errors:', error);
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -182,6 +192,13 @@ app
   .whenReady()
   .then(() => {
     registerIpcHandlers();
+
+    // Reconnect the MCP servers the user left enabled on the Extensions page.
+    // Deliberately not awaited: one unreachable server must not delay the
+    // window, and every connection reports its own failure back to that page.
+    getMcpManager()
+      .connectAllEnabled()
+      .catch((error) => console.warn('[app] MCP auto-connect failed:', error));
 
     // An interrupted install leaves dot-prefixed scratch next to the backends
     // (staging folder, held-aside previous build, partial archives). Nothing

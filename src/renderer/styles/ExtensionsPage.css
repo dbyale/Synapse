@@ -280,9 +280,12 @@
   width: 100%;
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border);
+  /* Off is an offer, not a fact: the accent border marks the button as the way
+     to switch this extension on. Enabled cards below trade the blue for green,
+     where the button reports a state the user can undo. */
+  border: 1px solid var(--accent);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--accent);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -291,6 +294,11 @@
 
 .ep-card__toggle-btn:hover {
   background: rgba(255, 255, 255, 0.05);
+}
+
+.ep-card__toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .ep-card__toggle-btn--on {
@@ -394,4 +402,144 @@
   border-color: var(--accent);
   color: var(--accent);
   background: rgba(255, 255, 255, 0.02);
+}
+
+/* ── MCP servers ── */
+
+/* An MCP card is never opened as a detail modal, so its edit/remove buttons
+   stay visible instead of appearing only on hover. */
+.ep-card--mcp .ep-card__actions-top {
+  opacity: 1;
+}
+
+.ep-card--mcp .ep-card__body {
+  gap: 6px;
+}
+
+.ep-mcp__state {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+.ep-mcp__state--connected {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.12);
+  color: rgb(74, 222, 128);
+}
+
+.ep-mcp__state--connecting {
+  border-color: rgba(249, 226, 175, 0.35);
+  background: rgba(249, 226, 175, 0.12);
+  color: rgb(249, 226, 175);
+}
+
+.ep-mcp__state--error {
+  border-color: rgba(243, 139, 168, 0.35);
+  background: rgba(243, 139, 168, 0.12);
+  color: rgb(243, 139, 168);
+}
+
+/* The launch command / endpoint is read-back, not text the user edits. */
+.ep-mcp__endpoint {
+  display: block;
+  font-size: 11px;
+  font-family: var(--font-mono, inherit);
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.ep-mcp__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ep-mcp__tool {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+}
+
+.ep-mcp__tool--more {
+  border-style: dashed;
+}
+
+.ep-mcp__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(243, 139, 168, 0.3);
+  background: rgba(243, 139, 168, 0.1);
+  color: rgb(243, 139, 168);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.ep-mcp__action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.ep-mcp__action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ep-mcp__action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ep-section__add {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.ep-section__add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }

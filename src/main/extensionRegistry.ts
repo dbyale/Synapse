@@ -154,6 +154,9 @@ function normalizeManifest(
   // Discard untrusted type flags — hardcoded allowlists decide (extensionTypes.ts).
   delete rest.builtIn;
   delete rest.official;
+  // Only the MCP manager may mark an extension as a connected server; a
+  // manifest on disk claiming one would hide it from the extension grids.
+  delete rest.mcpServerId;
   const id = String((rest as { id?: unknown }).id ?? '');
   const builtIn = isBuiltInExtensionId(id);
 
@@ -177,6 +180,19 @@ function normalizeManifest(
 class ExtensionRegistry {
   private extensions: Map<string, Extension> = new Map();
   private userExtensionsDir: string;
+  /**
+   * Ids registered at runtime rather than loaded from disk or bundled — today
+   * only connected MCP servers (see main/mcpManager.ts). They are never
+   * installable/removable through the folder-based extension paths.
+   */
+  private dynamicIds = new Set<string>();
+  /**
+   * Bumped whenever the *set of tools* the chat may use changes. chat.ts keeps
+   * a snapshot of the tool table, and this is how it learns the snapshot is
+   * stale: connecting an MCP server, adding or removing an extension, or
+   * toggling one all change it.
+   */
+  private toolsRevision = 0;
 
   constructor() {
     this.userExtensionsDir = path.join(app.getPath('userData'), 'extensions');
@@ -246,6 +262,7 @@ class ExtensionRegistry {
         ? { normalizeSettings: found.normalizeSettings }
         : {}),
     });
+    this.toolsRevision += 1;
     return true;
   }
 
@@ -440,6 +457,44 @@ class ExtensionRegistry {
   }
 
   /**
+   * Registers an extension that has no folder on disk and no bundled code —
+   * today only a connected MCP server, whose tools are discovered at runtime.
+   * Re-registering the same id replaces it wholesale, which is what a tool
+   * list refresh does.
+   */
+  registerDynamicExtension(ext: Extension): void {
+    const existing = this.extensions.get(ext.manifest.id);
+    if (existing && !this.dynamicIds.has(ext.manifest.id)) {
+      // A folder-based extension already owns this id. Refuse rather than let a
+      // connected server silently shadow someone's installed extension.
+      console.warn(
+        `[Extensions] Not registering "${ext.manifest.id}": an installed extension already uses that id`,
+      );
+      return;
+    }
+    this.extensions.set(ext.manifest.id, ext);
+    this.dynamicIds.add(ext.manifest.id);
+    this.toolsRevision += 1;
+  }
+
+  /** Drops a runtime-registered extension (server disconnected or removed). */
+  removeDynamicExtension(id: string): boolean {
+    if (!this.dynamicIds.delete(id)) return false;
+    this.extensions.delete(id);
+    this.toolsRevision += 1;
+    return true;
+  }
+
+  isDynamicExtension(id: string): boolean {
+    return this.dynamicIds.has(id);
+  }
+
+  /** Snapshot version of the tool table; a change means "rebuild your tools". */
+  getToolsRevision(): number {
+    return this.toolsRevision;
+  }
+
+  /**
    * Tool name → owning extension id. Settings are per-extension, so the caller
    * that invokes a handler needs the owner to bind that extension's settings
    * into the tool context.
@@ -496,11 +551,18 @@ class ExtensionRegistry {
     return this.extensions.get(id)?.enabled ?? false;
   }
 
-  setExtensionEnabled(id: string, enabled: boolean): void {
+  /**
+   * Toggles a disk/bundled extension. MCP servers are excluded: their enabled
+   * flag lives in their own config (mcp-servers.json) so a toggle survives a
+   * restart, and the MCP manager is what keeps the registry view in step.
+   */
+  setExtensionEnabled(id: string, enabled: boolean): boolean {
+    if (this.dynamicIds.has(id)) return false;
     const ext = this.extensions.get(id);
-    if (ext) {
-      ext.enabled = enabled;
-    }
+    if (!ext) return false;
+    ext.enabled = enabled;
+    this.toolsRevision += 1;
+    return true;
   }
 
   installExtension(sourcePath: string): { success: boolean; error?: string } {
@@ -562,6 +624,14 @@ class ExtensionRegistry {
     }
     if (!ext)
       return { success: false, error: `Extension "${idOrName}" not found` };
+    // An MCP server owns its own lifecycle (config + connection); deleting its
+    // virtual extension here would leave a running server with no tools.
+    if (this.dynamicIds.has(ext.manifest.id)) {
+      return {
+        success: false,
+        error: 'MCP servers are removed from the MCP Servers section',
+      };
+    }
     const isOfficial = isOfficialExtensionId(ext.manifest.id);
     const isBuiltIn = isBuiltInExtensionId(ext.manifest.id);
     if (isBuiltIn && !isOfficial)
@@ -574,6 +644,7 @@ class ExtensionRegistry {
         saveAddedOfficialIds(
           loadAddedOfficialIds().filter((id) => id !== ext!.manifest.id),
         );
+        this.toolsRevision += 1;
         return { success: true };
       }
       const extDir =
@@ -582,6 +653,7 @@ class ExtensionRegistry {
         fs.rmSync(extDir, { recursive: true, force: true });
       }
       this.extensions.delete(ext.manifest.id);
+      this.toolsRevision += 1;
       return { success: true };
     } catch (err) {
       return {

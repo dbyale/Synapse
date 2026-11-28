@@ -44,6 +44,7 @@ import {
   logFitCancelled,
 } from './estimator';
 import { registerExtensionIpcHandlers } from './ipcExtensions';
+import { registerMcpIpcHandlers } from './ipcMcp';
 import { getBackendInfo } from './backendInfo';
 import { getInstalledBackends } from './backendInventory';
 import { getSecretStore } from './secretStore';
@@ -265,6 +266,9 @@ async function refreshVramStatsCache(): Promise<void> {
 export function registerIpcHandlers(win: BrowserWindow): void {
   // ── Extensions ──
   registerExtensionIpcHandlers();
+
+  // ── MCP servers (Extensions page) ──
+  registerMcpIpcHandlers();
 
   // ── Settings ──
   ipcMain.handle('settings:load', () => {

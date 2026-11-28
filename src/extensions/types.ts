@@ -35,6 +35,12 @@ export interface ExtensionManifest {
   // extensionTypes.ts. Never trust these from disk.
   builtIn: boolean;
   official?: boolean;
+  /**
+   * Server-computed, set only on the virtual extension a connected MCP server
+   * contributes (see main/mcpManager.ts). Never read from a manifest.json: the
+   * registry deletes it from anything loaded off disk.
+   */
+  mcpServerId?: string;
   iconSvgData?: string;
   /** Manifest-authored. Derived from settings.fields.length when absent. */
   hasSettings?: boolean;

@@ -518,4 +518,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('extensions:getSettings', id),
   extensionsSetSettings: (id: string, settings: any) =>
     ipcRenderer.invoke('extensions:setSettings', id, settings),
+
+  // ── MCP servers ──
+  // Config + status only: no call in this list ever returns a stored secret,
+  // and secret values travel one way (renderer → main → encrypted store).
+  mcpList: () => ipcRenderer.invoke('mcp:list'),
+  mcpAdd: (input: unknown, secrets?: Record<string, string>) =>
+    ipcRenderer.invoke('mcp:add', input, secrets),
+  mcpUpdate: (id: string, input: unknown, secrets?: Record<string, string>) =>
+    ipcRenderer.invoke('mcp:update', id, input, secrets),
+  mcpRemove: (id: string) => ipcRenderer.invoke('mcp:remove', id),
+  mcpSetEnabled: (id: string, enabled: boolean) =>
+    ipcRenderer.invoke('mcp:setEnabled', id, enabled),
+  mcpConnect: (id: string) => ipcRenderer.invoke('mcp:connect', id),
+  mcpDisconnect: (id: string) => ipcRenderer.invoke('mcp:disconnect', id),
+  mcpRefreshTools: (id: string) => ipcRenderer.invoke('mcp:refreshTools', id),
+  mcpSetSecret: (id: string, key: string, value: string) =>
+    ipcRenderer.invoke('mcp:setSecret', id, key, value),
+  onMcpChanged: (callback: () => void) => {
+    const subscription = () => callback();
+    ipcRenderer.on('mcp:changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('mcp:changed', subscription);
+    };
+  },
 });

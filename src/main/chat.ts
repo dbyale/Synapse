@@ -1656,7 +1656,10 @@ function buildActiveToolList(
   profile: Profile,
   projectorAvailable: boolean,
 ): any[] {
-  if (!chatFunctions) chatFunctions = createChatFunctions();
+  // Asked for on every load: createChatFunctions() is cached by the registry's
+  // tool revision, so this is free until an extension or MCP server changes the
+  // tool table, at which point the new tools are part of this load.
+  chatFunctions = createChatFunctions();
   let tools = (profile.tools || [])
     .map((t) => chatFunctions[t])
     .filter(Boolean)
