@@ -54,6 +54,7 @@ import ImageViewer from '../components/ImageViewer';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SettingPromptModal from '../components/SettingPromptModal';
 import UserInputModal from '../components/UserInputModal';
+import ToolApprovalModal from '../components/ToolApprovalModal';
 import ProfileSelectModal from '../components/ProfileSelectModal';
 import SessionsSidebar from '../components/SessionsSidebar';
 import InfoTooltip from '../components/InfoTooltip';
@@ -1701,7 +1702,7 @@ export default function ChatPage() {
   const [userInputRequest, setUserInputRequest] = useState<{
     sessionId: string;
     requestId: string;
-    type: 'confirm' | 'select' | 'freeform';
+    type: 'confirm' | 'select' | 'freeform' | 'tool-approval';
     title: string;
     prompt: string;
     options?: string[];
@@ -5383,6 +5384,19 @@ export default function ChatPage() {
 
   const pendingProfile = profiles.find((p) => p.id === pendingProfileId);
 
+  // Answer for a pending tool popup (approval or an extension-authored prompt).
+  // Main clears the pending request and emits `user-input-resolved`, which also
+  // clears the local copy.
+  const respondToUserInput = async (response: {
+    action: 'confirmed' | 'denied' | 'selected';
+    value?: string;
+  }) => {
+    if (!userInputRequest) return;
+    const { sessionId } = userInputRequest;
+    setUserInputRequest(null);
+    await window.electronAPI.chatRespondInput(sessionId, response);
+  };
+
   return (
     <div
       className="chat-page-shell"
@@ -5533,21 +5547,26 @@ export default function ChatPage() {
           </button>
         </InfoTooltip>
 
-        {userInputRequest && userInputRequest.sessionId === activeSessionId && (
-          <UserInputModal
-            type={userInputRequest.type}
-            title={userInputRequest.title}
-            prompt={userInputRequest.prompt}
-            options={userInputRequest.options}
-            toolName={userInputRequest.toolName}
-            toolParams={userInputRequest.toolParams}
-            onResponse={async (response) => {
-              const { sessionId } = userInputRequest;
-              setUserInputRequest(null);
-              await window.electronAPI.chatRespondInput(sessionId, response);
-            }}
-          />
-        )}
+        {userInputRequest &&
+          userInputRequest.sessionId === activeSessionId &&
+          (userInputRequest.type === 'tool-approval' ? (
+            <ToolApprovalModal
+              toolName={userInputRequest.toolName}
+              toolParams={userInputRequest.toolParams}
+              prompt={userInputRequest.prompt}
+              onRespond={respondToUserInput}
+            />
+          ) : (
+            <UserInputModal
+              type={userInputRequest.type}
+              title={userInputRequest.title}
+              prompt={userInputRequest.prompt}
+              options={userInputRequest.options}
+              toolName={userInputRequest.toolName}
+              toolParams={userInputRequest.toolParams}
+              onResponse={respondToUserInput}
+            />
+          ))}
 
         {showConfirmDialog && (
           <ConfirmDialog

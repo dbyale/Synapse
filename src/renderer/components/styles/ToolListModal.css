@@ -187,3 +187,55 @@
   background: rgba(148, 226, 213, 0.1);
   border: 1px solid rgba(148, 226, 213, 0.25);
 }
+
+/* ── Per-tool approval (profile toolApprovals) ── */
+
+.tlm-tool-approval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.tlm-tool-approval:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tlm-tool-approval--on {
+  color: rgb(250, 204, 21);
+  border-color: rgba(250, 204, 21, 0.35);
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.tlm-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.tlm-note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.tlm-note strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}

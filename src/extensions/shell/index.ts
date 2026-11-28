@@ -6,62 +6,6 @@ import {
 import manifest from './manifest.json';
 
 export const tools: Record<string, ExtensionToolDef> = {
-  request_shell_command: {
-    meta: {
-      name: 'request_shell_command',
-      label: 'Request Shell Command',
-      description: 'Ask the user to approve running a shell command.',
-      descriptionForModel:
-        'Ask the user to approve a shell command before it runs. ' +
-        'Use this instead of run_shell_command when the command could have side effects ' +
-        '(modifying files, installing packages, running network operations, etc.). ' +
-        'The user will see the command and can choose Allow or Deny. ' +
-        'Always explain why you need to run the command before calling this tool.',
-      icon: 'Shield',
-      tags: ['input'],
-    },
-    params: {
-      type: 'object',
-      properties: {
-        command: {
-          type: 'string',
-          description: 'The shell command to ask the user about.',
-        },
-        explanation: {
-          type: 'string',
-          description: 'Brief explanation of why this command needs to run.',
-        },
-        workdir: {
-          type: 'string',
-          description: 'Working directory for the command (optional).',
-        },
-        timeout: {
-          type: 'number',
-          description:
-            'Timeout in milliseconds (optional, default 30000, max 60000).',
-        },
-      },
-      required: ['command'],
-    },
-    async handler(params: {
-      command: string;
-      explanation?: string;
-      workdir?: string;
-      timeout?: number;
-      _confirmed?: boolean;
-    }) {
-      if (!params._confirmed) {
-        return {
-          _userInput: {
-            type: 'confirm',
-            prompt: params.explanation || 'Run this command?',
-          },
-        };
-      }
-      const timeout = Math.min(params.timeout ?? 30000, 60000);
-      return await runShellCommand(params.command, params.workdir, timeout);
-    },
-  },
   get_shell_info: {
     meta: {
       name: 'get_shell_info',
@@ -95,7 +39,8 @@ export const tools: Record<string, ExtensionToolDef> = {
         '  • NEVER install or modify system packages without explicit user consent.\n' +
         '  • NEVER read sensitive files (/etc/shadow, .ssh/*, .env with secrets).\n' +
         '  • ALWAYS explain to the user what command you are about to run and why.\n' +
-        '  • ALWAYS wait for user approval before running potentially impactful commands.\n' +
+        '  • The user may require approval for this tool in their profile: the\n' +
+        '    command is then shown to them and only runs if they allow it.\n' +
         '  • The user can see both the command AND its output - do not hide what you run.\n' +
         '\n' +
         'OUTPUT HANDLING:\n' +

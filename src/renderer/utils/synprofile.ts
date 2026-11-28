@@ -226,6 +226,24 @@ function normalizeProfile(
   ) {
     delete profile.tools;
   }
+  // Same shape check as tools, then trimmed to tools the profile actually
+  // enables: an approval for a tool that is not switched on gates nothing, and
+  // carrying it would resurrect a gate on a name the importing machine may use
+  // for something else.
+  const enabledTools = Array.isArray(profile.tools) ? profile.tools : null;
+  if (
+    profile.toolApprovals !== undefined &&
+    (!Array.isArray(profile.toolApprovals) ||
+      !profile.toolApprovals.every((name) => typeof name === 'string'))
+  ) {
+    delete profile.toolApprovals;
+  } else if (Array.isArray(profile.toolApprovals)) {
+    const gated = profile.toolApprovals.filter(
+      (name) => !enabledTools || enabledTools.includes(name),
+    );
+    if (gated.length > 0) profile.toolApprovals = gated;
+    else delete profile.toolApprovals;
+  }
   sanitizeProfileToolSettings(profile, getSettingsDef);
 
   applyModelFields(profile, downloads);

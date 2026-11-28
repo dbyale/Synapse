@@ -307,6 +307,44 @@ describe('per-profile extension settings in profile files', () => {
     const collection = createSynProfileCollection([profileWithOverrides]);
     expect(collection.profiles[0].profile).not.toHaveProperty('toolSettings');
   });
+
+  it('trims imported tool approvals to the tools the profile enables', () => {
+    const imported = getImportedProfiles(
+      parseSynProfileCollection({
+        format: 'synprofile',
+        version: 1,
+        profiles: [
+          {
+            profile: {
+              ...baseProfile,
+              tools: ['write_file', 'run_python'],
+              toolApprovals: ['write_file', 'made_up_tool'],
+            },
+          },
+        ],
+      }),
+    );
+    expect(imported[0].toolApprovals).toEqual(['write_file']);
+  });
+
+  it('drops tool approvals that are not a list of tool names', () => {
+    const imported = getImportedProfiles(
+      parseSynProfileCollection({
+        format: 'synprofile',
+        version: 1,
+        profiles: [
+          {
+            profile: {
+              ...baseProfile,
+              tools: ['write_file'],
+              toolApprovals: ['write_file', 7],
+            },
+          },
+        ],
+      }),
+    );
+    expect(imported[0]).not.toHaveProperty('toolApprovals');
+  });
 });
 
 describe('bundled setup profiles', () => {

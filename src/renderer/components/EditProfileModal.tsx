@@ -409,6 +409,19 @@ const SEARCH_INDEX: SearchIndexEntry[] = [
     keywords: ['tools', 'extensions', 'file', 'web search'],
     page: 'tools',
   },
+  {
+    id: 'tools:approvals',
+    label: 'Require Tool Approval',
+    keywords: [
+      'approval',
+      'approve',
+      'confirm',
+      'permission',
+      'ask before running',
+      'safe',
+    ],
+    page: 'tools',
+  },
   // advanced
   {
     id: 'advanced:page',
@@ -1296,6 +1309,7 @@ function ToolCategoryCard({
   editTools,
   onToolToggle,
   onCategoryToggle,
+  approvalCount,
   iconName,
   iconSvgData,
   onOpenToolModal,
@@ -1308,6 +1322,7 @@ function ToolCategoryCard({
   editTools: string[];
   onToolToggle: (key: string) => void;
   onCategoryToggle: () => void;
+  approvalCount: number;
   iconName?: string;
   iconSvgData?: string;
   onOpenToolModal: () => void;
@@ -1363,6 +1378,22 @@ function ToolCategoryCard({
         >
           {enabledCount}/{totalCount}
         </span>
+        {approvalCount > 0 && (
+          // Not a control: it only says some tools here stop for approval. The
+          // click that lands on it opens the tool list, which is where the
+          // setting lives.
+          <span
+            className="epm-tool-category__approvals"
+            title={`${approvalCount} tool${
+              approvalCount === 1 ? '' : 's'
+            } here ${
+              approvalCount === 1 ? 'needs' : 'need'
+            } your approval before running`}
+          >
+            <Shield size={13} />
+            {approvalCount}
+          </span>
+        )}
         {hasSettings && onOpenSettings && (
           <span
             className={`epm-tool-category__gear${
@@ -1938,6 +1969,8 @@ function ToolsPage({
   extensionGroups,
   editTools,
   onToolToggle,
+  editToolApprovals,
+  onToolApprovalToggle,
   openCategoryId,
   onOpenCategoryConsumed,
   editToolSettings,
@@ -1946,6 +1979,8 @@ function ToolsPage({
   extensionGroups: ExtensionGroup[];
   editTools: string[];
   onToolToggle: (key: string) => void;
+  editToolApprovals: string[];
+  onToolApprovalToggle: (key: string) => void;
   openCategoryId?: string | null;
   onOpenCategoryConsumed?: () => void;
   editToolSettings: Record<string, SettingsBag>;
@@ -1989,7 +2024,9 @@ function ToolsPage({
           lineHeight: 1.5,
         }}
       >
-        Choose which tools the AI can use, grouped by extension.
+        Choose which tools the AI can use, grouped by extension. An enabled
+        tool can also be set to <strong>Approval required</strong>, which shows
+        you every call it makes before anything runs.
       </p>
       <div className="epm-tools-list">
         {extensionGroups.map(({ extension, toolKeys }) => (
@@ -1999,6 +2036,11 @@ function ToolsPage({
             toolKeys={toolKeys}
             editTools={editTools}
             onToolToggle={onToolToggle}
+            approvalCount={
+              toolKeys.filter(
+                (tk) => editTools.includes(tk) && editToolApprovals.includes(tk),
+              ).length
+            }
             iconName={extension.manifest.icon}
             iconSvgData={extension.manifest.iconSvgData}
             onOpenToolModal={() =>
@@ -2061,6 +2103,8 @@ function ToolsPage({
             .filter((t): t is NonNullable<typeof t> => t !== null)}
           editTools={editTools}
           onToolToggle={onToolToggle}
+          toolApprovals={editToolApprovals}
+          onApprovalToggle={onToolApprovalToggle}
           onClose={() => setModalExt(null)}
         />
       )}
@@ -6289,6 +6333,10 @@ export default function EditProfileModal({
       : '',
   );
   const [editTools, setEditTools] = useState<string[]>(profile?.tools ?? []);
+  // Enabled tools this profile stops for a user approval before they run.
+  const [editToolApprovals, setEditToolApprovals] = useState<string[]>(
+    profile?.toolApprovals ?? [],
+  );
   // Per-profile extension settings overrides, keyed by extension id. Only the
   // keys this profile overrides are stored; everything else comes from the
   // extension's default settings.
@@ -7451,6 +7499,17 @@ export default function EditProfileModal({
         ? prev.filter((t) => t !== toolKey)
         : [...prev, toolKey],
     );
+    // An approval on a tool the profile no longer enables gates nothing, so it
+    // goes away with the tool instead of waiting to be re-enabled.
+    setEditToolApprovals((prev) => prev.filter((t) => t !== toolKey));
+  };
+
+  const handleToolApprovalToggle = (toolKey: string) => {
+    setEditToolApprovals((prev) =>
+      prev.includes(toolKey)
+        ? prev.filter((t) => t !== toolKey)
+        : [...prev, toolKey],
+    );
   };
 
   const handleToolSettingsChange = (extId: string, next: SettingsBag) => {
@@ -7489,6 +7548,14 @@ export default function EditProfileModal({
       if (!isNaN(quality) && quality > 0 && quality <= 1) vs.quality = quality;
       if (!isNaN(maxWidth) && maxWidth > 0) vs.maxWidth = maxWidth;
       return Object.keys(vs).length > 0 ? vs : undefined;
+    };
+
+    const buildToolApprovals = (): string[] | undefined => {
+      const available = getAvailableToolNames();
+      const gated = editToolApprovals.filter(
+        (t) => editTools.includes(t) && available.includes(t),
+      );
+      return gated.length > 0 ? gated : undefined;
     };
 
     const buildRopeScaling = (): Profile['rope'] => {
@@ -7646,6 +7713,7 @@ export default function EditProfileModal({
       minP: parseFloat(editMinP),
       seed: parseInt(editSeed, 10),
       tools: editTools.filter((t) => getAvailableToolNames().includes(t)),
+      toolApprovals: buildToolApprovals(),
       toolSettings:
         Object.keys(editToolSettings).length > 0 ? editToolSettings : undefined,
       repeatPenalty: buildRepeatPenalty(),
@@ -8010,6 +8078,8 @@ export default function EditProfileModal({
             extensionGroups={extensionGroups}
             editTools={editTools}
             onToolToggle={handleToolToggle}
+            editToolApprovals={editToolApprovals}
+            onToolApprovalToggle={handleToolApprovalToggle}
             openCategoryId={pendingToolCategoryId}
             onOpenCategoryConsumed={() => setPendingToolCategoryId(null)}
             editToolSettings={editToolSettings}

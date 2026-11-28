@@ -1,5 +1,5 @@
 import { MouseEvent, KeyboardEvent } from 'react';
-import { X } from 'lucide-react';
+import { Shield, X } from 'lucide-react';
 import './styles/ToolListModal.css';
 
 interface ToolInfo {
@@ -19,6 +19,14 @@ interface ToolListModalProps {
   onClose: () => void;
   editTools?: string[];
   onToolToggle?: (key: string) => void;
+  /**
+   * Enabled tools the profile wants approved by hand on every call
+   * (Profile.toolApprovals). Passed together with onApprovalToggle: an
+   * approval control on a tool that is not switched on is meaningless, so the
+   * caller decides whether this list is being edited at all.
+   */
+  toolApprovals?: string[];
+  onApprovalToggle?: (key: string) => void;
 }
 
 export default function ToolListModal({
@@ -28,6 +36,8 @@ export default function ToolListModal({
   onClose,
   editTools,
   onToolToggle,
+  toolApprovals,
+  onApprovalToggle,
 }: ToolListModalProps) {
   const handleOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget) onClose();
@@ -66,6 +76,9 @@ export default function ToolListModal({
             tools.map((tool, idx) => {
               const isChecked = editTools
                 ? editTools.includes(tool.name)
+                : false;
+              const isApproved = toolApprovals
+                ? toolApprovals.includes(tool.name)
                 : false;
               return (
                 <div
@@ -134,11 +147,52 @@ export default function ToolListModal({
                       </div>
                     )}
                   </div>
+                  {isChecked && onApprovalToggle && (
+                    // Third state of an enabled tool: run freely, or only after
+                    // the user has seen the call and said yes.
+                    <button
+                      type="button"
+                      className={`tlm-tool-approval${
+                        isApproved ? ' tlm-tool-approval--on' : ''
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onApprovalToggle(tool.name);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onApprovalToggle(tool.name);
+                        }
+                      }}
+                      aria-pressed={isApproved}
+                      title={
+                        isApproved
+                          ? 'Asks you to approve every call to this tool. Click to let it run on its own.'
+                          : 'Let this tool run on its own. Click to approve each call yourself.'
+                      }
+                    >
+                      <Shield size={12} />
+                      {isApproved ? 'Approval required' : 'Runs freely'}
+                    </button>
+                  )}
                 </div>
               );
             })
           )}
         </div>
+        {onApprovalToggle && (
+          <div className="tlm-note">
+            <Shield size={13} />
+            <span>
+              An enabled tool shows how it runs: <strong>Runs freely</strong> or{' '}
+              <strong>Approval required</strong>. Approval shows you the call —
+              tool and arguments — before anything runs, and the AI is told what
+              you refused.
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

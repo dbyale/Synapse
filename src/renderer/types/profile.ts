@@ -145,6 +145,13 @@ export interface Profile {
   };
   tools?: string[];
   /**
+   * Enabled tools the user wants to approve every time the AI calls one. The
+   * call is shown in a popup (ToolApprovalModal) before its handler runs, and
+   * the AI gets a denial if the user says no. Only names also present in
+   * `tools` are kept; the rest is dropped when the profile is saved.
+   */
+  toolApprovals?: string[];
+  /**
    * Per-profile overrides of extension settings, keyed by extension id. Each
    * extension declares its own fields; only keys it marks perProfile survive,
    * and credentials stay in the global defaults layer — so exporting a profile

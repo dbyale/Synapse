@@ -335,6 +335,10 @@ let lastResolvedMemory: any = null;
 let currentContextSize: number | null = null;
 let lastUsage: { used: number; total: number } | null = null;
 let currentContextShift: ContextShiftSettings | null = null;
+// Tools the loaded profile gates behind a user approval (profile.toolApprovals).
+// Held as a set, and snapshotted with the rest of the profile at load, so a
+// completion never gates a call against a profile that has since been swapped.
+let currentToolApprovals = new Set<string>();
 // Session whose history lastUsage was measured against. lastUsage is global
 // but histories are per-session: whenever these diverge (restored chat,
 // session switch, unload, profile/ctx change) the counters are fiction until
@@ -1660,6 +1664,12 @@ function buildActiveToolList(
   // tool revision, so this is free until an extension or MCP server changes the
   // tool table, at which point the new tools are part of this load.
   chatFunctions = createChatFunctions();
+  // Snapshot the approval gate with the tool list: names the tool table does
+  // not know (an extension removed since the profile was saved) cannot gate
+  // anything, so they are dropped here rather than carried into every call.
+  currentToolApprovals = new Set(
+    (profile.toolApprovals ?? []).filter((name) => !!chatFunctions[name]),
+  );
   let tools = (profile.tools || [])
     .map((t) => chatFunctions[t])
     .filter(Boolean)
@@ -3883,6 +3893,9 @@ export async function sendMessage(
         toolCalls.length,
       );
       const isInteractive: boolean[] = new Array(toolCalls.length).fill(false);
+      // Profile-level gate: this call must be approved before its handler runs,
+      // so phase 1 skips the handler and phase 3 asks, then runs it.
+      const approvalGate: boolean[] = new Array(toolCalls.length).fill(false);
 
       const prepareBuffer = (result: any, tc: any): BufferedLLM => {
         let modelContent: any = result;
@@ -4032,6 +4045,13 @@ export async function sendMessage(
             } as PromiseFulfilledResult<any>;
             return;
           }
+          if (currentToolApprovals.has(tc.name)) {
+            // The profile asks a human first: never touch the handler until the
+            // answer is in. Phase 3 raises the request and runs the call.
+            approvalGate[idx] = true;
+            isInteractive[idx] = true;
+            return;
+          }
           try {
             const h = chatFunctions[tc.name]?.handler;
             if (!h) throw new Error(`Tool handler not found: ${tc.name}`);
@@ -4097,14 +4117,90 @@ export async function sendMessage(
 
       // Phase 3: interactive sequential after all non-interactive (preserves single pendingInput)
       // Immediate UI for interactive stays deferred until after user response; LLM buffers filled here
+      const awaitUserInput = async (
+        inputReq: UserInputRequest,
+      ): Promise<UserInputResponse> => {
+        s.status = 'awaiting-tool';
+        emit({ type: 'user-input', sessionId, request: inputReq });
+        emitSessionChanged(sessionId);
+        // eslint-disable-next-line no-await-in-loop
+        const userResponse = await waitForSessionInput(s, inputReq);
+        s.status = 'tool-running';
+        emitSessionChanged(sessionId);
+        return userResponse;
+      };
+
+      // Gated calls parse their own arguments: the popup shows them and the
+      // handler then runs on exactly the values the user agreed to.
+      const parseToolArgs = (raw: string): any => {
+        try {
+          const parsed = JSON.parse(raw || '{}');
+          return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch {
+          return {};
+        }
+      };
+
       const sortedInteractive = [...interactiveIndices].sort((a, b) => a - b);
       for (const idx of sortedInteractive) {
         if (s.aborted) break;
-        const rInter = firstResults[idx];
-        if (!rInter || rInter.status !== 'fulfilled') continue;
         const tc = toolCalls[idx];
-        const firstVal = (rInter as PromiseFulfilledResult<any>).value;
-        const userInput = (firstVal as any)._userInput;
+        const handler = chatFunctions[tc.name]?.handler;
+        const toolContext = buildToolContext(
+          chatFunctions[tc.name]?.extensionId,
+          sessionId,
+          s.profileId,
+        );
+        let firstVal: any;
+        if (approvalGate[idx]) {
+          const args = parseToolArgs(tc.args);
+          const inputReq: UserInputRequest = {
+            requestId: tc.id,
+            type: 'tool-approval',
+            title: 'Tool Approval Required',
+            prompt: 'Allow the AI to run this tool?',
+            toolName: tc.name,
+            toolParams: args,
+          };
+          // eslint-disable-next-line no-await-in-loop
+          const approved = await awaitUserInput(inputReq);
+          if (s.aborted) break;
+          if (approved.action !== 'confirmed') {
+            const denied = prepareBuffer(
+              { _denied: true, message: 'User denied this action.' },
+              tc,
+            );
+            llmBuffers[idx] = denied;
+            commitImmediateUI(idx, denied);
+            continue;
+          }
+          try {
+            if (!handler) throw new Error(`Tool handler not found: ${tc.name}`);
+            // eslint-disable-next-line no-await-in-loop
+            firstVal = await handler(args, toolContext);
+          } catch (e) {
+            const failed = prepareBuffer(
+              { error: e instanceof Error ? e.message : String(e) },
+              tc,
+            );
+            llmBuffers[idx] = failed;
+            commitImmediateUI(idx, failed);
+            continue;
+          }
+          if (!(firstVal as any)?._userInput) {
+            const buffered = prepareBuffer(firstVal, tc);
+            llmBuffers[idx] = buffered;
+            commitImmediateUI(idx, buffered);
+            continue;
+          }
+          // Approved, and the tool asks the user something of its own as well:
+          // fall through to its prompt below.
+        } else {
+          const rInter = firstResults[idx];
+          if (!rInter || rInter.status !== 'fulfilled') continue;
+          firstVal = (rInter as PromiseFulfilledResult<any>).value;
+        }
+        const userInput = (firstVal as any)?._userInput;
         const inputReq: UserInputRequest = {
           requestId: tc.id,
           type: userInput.type || 'confirm',
@@ -4114,27 +4210,16 @@ export async function sendMessage(
           prompt: userInput.prompt || `Allow ${tc.name}?`,
           options: userInput.options,
           toolName: tc.name,
-          toolParams: JSON.parse(tc.args),
+          toolParams: parseToolArgs(tc.args),
         };
-        s.status = 'awaiting-tool';
-        emit({ type: 'user-input', sessionId, request: inputReq });
-        emitSessionChanged(sessionId);
-        // eslint-disable-next-line no-await-in-loop
-        const userResponse = await waitForSessionInput(s, inputReq);
-        s.status = 'tool-running';
-        emitSessionChanged(sessionId);
-        const handler = chatFunctions[tc.name]?.handler;
-        const toolContext = buildToolContext(
-          chatFunctions[tc.name]?.extensionId,
-          sessionId,
-          s.profileId,
-        );
+        const userResponse = await awaitUserInput(inputReq);
+        if (s.aborted) break;
         let finalResult: any;
         if (inputReq.type === 'confirm') {
           if (userResponse.action === 'confirmed') {
             // eslint-disable-next-line no-await-in-loop
             finalResult = await handler(
-              { ...JSON.parse(tc.args), _confirmed: true },
+              { ...parseToolArgs(tc.args), _confirmed: true },
               toolContext,
             );
           } else {
@@ -4423,6 +4508,7 @@ export async function unloadModel() {
   lastUsage = null;
   usageSessionId = null;
   currentContextShift = null;
+  currentToolApprovals = new Set();
   currentSystemPrompt = '';
   lastPreloadStats = null;
   // No server, no credential: the next load decides what it starts with.

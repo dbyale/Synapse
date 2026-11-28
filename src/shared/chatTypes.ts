@@ -121,7 +121,13 @@ export type SessionStatus =
 
 export interface UserInputRequest {
   requestId: string;
-  type: 'confirm' | 'select' | 'freeform';
+  /**
+   * 'tool-approval' is the core's own gate: the profile marks a tool as
+   * needing the user's OK, so the request is raised before the handler ever
+   * runs. The other kinds are authored by the extension itself through the
+   * `_userInput` probe.
+   */
+  type: 'confirm' | 'select' | 'freeform' | 'tool-approval';
   title: string;
   prompt: string;
   options?: string[];

@@ -839,6 +839,18 @@
   transform: scale(1.05);
 }
 
+/* How many tools in this extension stop for a user approval. Report, not a
+   control: the click passes through to the tool list, where it is set. */
+.epm-tool-category__approvals {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgb(250, 204, 21);
+  white-space: nowrap;
+}
+
 .epm-tool-category__gear {
   display: inline-flex;
   align-items: center;

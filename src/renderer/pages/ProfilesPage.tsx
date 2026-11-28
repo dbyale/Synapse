@@ -17,6 +17,7 @@ import {
   Loader2,
   PackageCheck,
   PackageMinus,
+  Shield,
   Upload,
 } from 'lucide-react';
 import type { LocalModel } from '../preload.d';
@@ -298,13 +299,22 @@ export default function ProfilesPage() {
         const name = getImportedProfileName(profile.name, existingNames);
         existingIds.add(id);
         existingNames.add(normalizeProfileName(name));
+        const enabledTools =
+          profile.tools && availableTools
+            ? profile.tools.filter((tool) => availableTools.has(tool))
+            : profile.tools;
         imported.push({
           ...profile,
           id,
           name,
-          ...(profile.tools && availableTools
+          ...(enabledTools ? { tools: enabledTools } : {}),
+          // An approval whose tool this machine cannot offer gates nothing, so
+          // it goes with the tool rather than waiting to be re-enabled.
+          ...(profile.toolApprovals && enabledTools
             ? {
-                tools: profile.tools.filter((tool) => availableTools.has(tool)),
+                toolApprovals: profile.toolApprovals.filter((tool) =>
+                  enabledTools.includes(tool),
+                ),
               }
             : {}),
         });
@@ -883,11 +893,17 @@ export default function ProfilesPage() {
                                 const enabled = toolKeys.filter((tk) =>
                                   profile.tools?.includes(tk),
                                 ).length;
+                                const approved = toolKeys.filter(
+                                  (tk) =>
+                                    profile.tools?.includes(tk) &&
+                                    profile.toolApprovals?.includes(tk),
+                                ).length;
                                 return {
                                   id: ext.manifest.id,
                                   name: ext.manifest.name,
                                   total,
                                   enabled,
+                                  approved,
                                 };
                               })
                               .filter(({ enabled }) => enabled > 0);
@@ -895,10 +911,16 @@ export default function ProfilesPage() {
                             return (
                               <div className="sp-card__tool-badges">
                                 {badgeData.map(
-                                  ({ id, name, total, enabled }) => (
+                                  ({ id, name, total, enabled, approved }) => (
                                     <InfoTooltip
                                       key={id}
-                                      content={`${enabled} of ${total} tools enabled in ${name}.`}
+                                      content={
+                                        approved > 0
+                                          ? `${enabled} of ${total} tools enabled in ${name}. ${approved} ${
+                                              approved === 1 ? 'asks' : 'ask'
+                                            } you before it runs.`
+                                          : `${enabled} of ${total} tools enabled in ${name}.`
+                                      }
                                       side="top"
                                       hideIcon
                                       title={name}
@@ -908,6 +930,12 @@ export default function ProfilesPage() {
                                           <PackageCheck size={11} />
                                         ) : (
                                           <PackageMinus size={11} />
+                                        )}
+                                        {approved > 0 && (
+                                          <Shield
+                                            size={11}
+                                            className="sp-card__tool-badge-approval"
+                                          />
                                         )}
                                         {name}
                                       </span>

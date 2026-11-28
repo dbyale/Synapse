@@ -832,6 +832,11 @@
   white-space: nowrap;
 }
 
+/* Some tools in this extension stop for a user approval before they run. */
+.sp-card__tool-badge-approval {
+  color: rgb(250, 204, 21);
+}
+
 /* ============================================================================
    TOOLS — category cards
    ============================================================================ */
