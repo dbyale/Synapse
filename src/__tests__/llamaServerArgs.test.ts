@@ -16,6 +16,7 @@ import {
   isLoopbackHost,
   normalizeCorsOrigins,
 } from '../shared/externalServer';
+import { MEMORY_RELEVANT_KEYS, flagKey } from '../shared/llamaFlags';
 import {
   appendCommonFitArgs,
   loadModeFor,
@@ -53,7 +54,10 @@ jest.mock('electron', () => {
 
 // Flags whose presence or value changes the memory a model needs. The fit
 // measurement and the server launch must agree on every one of them, so the
-// parity test compares exactly this slice of both arg vectors.
+// parity test compares exactly this slice of both arg vectors. Written in the
+// spelling llama.cpp prints (a forced pair shows up as its negative form), while
+// src/shared/llamaFlags.ts keys the same settings by their canonical key - the
+// guard below keeps the two from drifting apart.
 const MEMORY_FLAGS = [
   '--cache-type-k',
   '--cache-type-v',
@@ -84,16 +88,20 @@ const MEMORY_FLAGS = [
   '--mtmd-batch-max-tokens',
 ];
 
-// Flags the pinned llama.cpp build does not accept. Each was either renamed or
-// deleted upstream; emitting one makes llama-server exit at startup on an
-// unrecognized argument, which shows up in Synapse as a backend that simply
-// never comes online.
+// Flags the pinned llama.cpp build does not accept. Each was renamed or
+// deleted upstream; emitting one makes llama-server print
+// `error while handling argument "…": the argument has been removed. use …` and
+// exit 1, which in Synapse looks like a backend that never comes online. The
+// deleted spellings stay registered as stubs, so they still appear in --help —
+// which is why src/__tests__/llamaFlagsSurface.test.ts keeps a separate removed
+// set instead of trusting the flag list.
 const REJECTED_FLAGS = [
-  // llama.cpp folded mmap/mlock into the single -lm/--load-mode enum.
+  // llama.cpp folded mmap/mlock into the single -lm/--load-mode enum, and these
+  // two are unknown tokens rather than stubs: the server never heard them.
   '--no-mmap',
   '--mlock',
-  // Speculative decoding was renamed to --spec-*; this pair is gone, not
-  // aliased.
+  // Speculative decoding was renamed to --spec-draft-*. These are still
+  // registered, but only to print "the argument has been removed. use …".
   '--draft-max',
   '--draft-min',
   '--draft-n',
@@ -173,6 +181,16 @@ function fitFlags(
 }
 
 describe('buildLlamaServerArgs against the pinned llama.cpp flag surface', () => {
+  it('slices the same flags the shared memory-relevant table names', () => {
+    const covered = new Set(MEMORY_FLAGS.map(flagKey));
+    expect(
+      [...MEMORY_RELEVANT_KEYS].filter((key) => !covered.has(key)),
+    ).toEqual([]);
+    expect(
+      MEMORY_FLAGS.map(flagKey).filter((key) => !MEMORY_RELEVANT_KEYS.has(key)),
+    ).toEqual([]);
+  });
+
   it('emits no flag the pinned build rejects', () => {
     const profile = {
       ...fullProfile(),

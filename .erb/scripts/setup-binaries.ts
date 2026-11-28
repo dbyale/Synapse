@@ -11,9 +11,12 @@ const ASSETS_BIN = path.join(__dirname, '../../assets/bin');
 // The pin is a llama.cpp NIGHTLY tag (bXXXXX), not a semver tag: the v0.x.y
 // tags carry no binaries — the mapping lives in a nightly-tag.txt file attached
 // to the semver *release* (not its tree). For reference, v0.6.0 -> b11429,
-// v0.7.0 -> b11669, v0.8.0 -> b11960, v0.9.0 -> b12110, v1.0.0 -> b12359.
+// v0.7.0 -> b11669, v0.8.0 -> b11960, v0.9.0 -> b12110, v1.0.0 -> b12359,
+// v1.1.0 -> b12774.
 // v1.0.0 also renamed the CUDA targets: 13.4 -> 13.5, so the folder names below
-// changed with it.
+// changed with it. v1.1.0 renamed nothing: the asset names below are the same
+// list b12359 published, which src/__tests__/llamaAssetsSnapshot.test.ts checks
+// against a snapshot of the pin.
 const TARGETS: [string, string][] = [
   [`llama-${LLAMA_VERSION}-bin-macos-arm64.tar.gz`, 'macos-arm64'],
   [`llama-${LLAMA_VERSION}-bin-macos-x64.tar.gz`, 'macos-x64'],

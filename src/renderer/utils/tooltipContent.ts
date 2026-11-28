@@ -367,9 +367,16 @@ export const SPEC_TYPE_TOOLTIP = [
   'The speculative decoding strategy to use. Multiple types can be combined.',
   'draft-simple: Uses an external draft model (GGUF file).',
   "draft-mtp: Uses the main model's internal MTP (Multi-Token Prediction) heads — no external model needed.",
-  "draft-eagle3: Uses the model's EAGLE3-style draft heads — no external model needed.",
+  'draft-eagle3: Uses an EAGLE3 draft head from an external draft model. Unlike MTP, the target file does not carry these heads.',
+  'draft-dflash / draft-dflash2 / draft-dspark / draft-lilicorr: Block-drafting heads from an external draft model. They share one draft file and cannot be combined with each other.',
   'ngram-simple / ngram-map-k / ngram-map-k4v / ngram-mod / ngram-cache: N-gram based draft strategies that extract candidates from the prompt context — no external model needed.',
   'Set to "none" to disable speculative decoding.',
+];
+
+export const SPEC_TYPE_DFLASH_TOOLTIP = [
+  'DFlash, DFlash2, DSpark and LiliCorr are one family of block-drafting heads with different extra heads on top (none, selector, Markov, scorer).',
+  'All four read the same kind of draft GGUF and share a single draft context, so selecting one clears the others — llama.cpp treats the combination as an error.',
+  'The type has to match the draft file. A mismatch is a startup error ("the draft model does not match the type"), not a fallback.',
 ];
 
 export const MTP_DRAFT_TOOLTIP = [

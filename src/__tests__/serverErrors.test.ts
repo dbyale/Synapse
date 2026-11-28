@@ -47,6 +47,81 @@ describe('matchKnownServerErrors', () => {
     expect(matched[0].settingId).toBeNull();
   });
 
+  // Both strings are verbatim stderr from the pinned llama-server. Nothing here
+  // is guesswork: a flag Synapse names that the build rejects reaches the user
+  // as these two lines and nothing else.
+  it('names an unknown flag and sends the user to Custom Flags', () => {
+    const matched = matchKnownServerErrors(
+      'error: invalid argument: --kv-overrides\n',
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].id).toBe('invalid-argument');
+    expect(matched[0].message).toContain('--kv-overrides');
+    expect(matched[0].message).toContain('Custom Flags');
+    expect(matched[0].settingId).toBeNull();
+  });
+
+  it('passes on the replacement llama.cpp suggests for a retired flag', () => {
+    const matched = matchKnownServerErrors(
+      'error while handling argument "--draft-max": the argument has been removed. ' +
+        'use --spec-draft-n-max or --spec-ngram-mod-n-max\n',
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].id).toBe('removed-argument');
+    expect(matched[0].message).toContain('--draft-max');
+    expect(matched[0].message).toContain('--spec-draft-n-max');
+    expect(matched[0].settingId).toBeNull();
+  });
+
+  // Draft type and draft file are two profile fields that have to agree, and
+  // llama.cpp says so at startup rather than quietly drafting with something
+  // else. These are its own sentences, from common_speculative_init.
+  it('says which draft type the draft file actually carries', () => {
+    const matched = matchKnownServerErrors(
+      'common_speculative_init: --spec-type draft-dspark does not match the draft model: use draft-dflash2\n',
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].id).toBe('draft-type-mismatch');
+    expect(matched[0].message).toContain('draft-dflash2');
+    expect(matched[0].message).toContain('draft-dspark');
+  });
+
+  it('says when a drafter needs a draft file the profile does not have', () => {
+    const matched = matchKnownServerErrors(
+      'common_speculative_init: --spec-type draft-lilicorr requires a DFlash draft model\n',
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].id).toBe('draft-model-required');
+    expect(matched[0].message).toContain('draft-lilicorr');
+  });
+
+  it('says when two drafters were asked to share one draft context', () => {
+    const matched = matchKnownServerErrors(
+      'common_speculative_init: draft-dflash, draft-dflash2, draft-dspark and draft-lilicorr cannot be combined\n',
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].id).toBe('dflash-family-conflict');
+    expect(matched[0].message).toContain('DFlash');
+  });
+
+  it('says when the backend has no such draft type', () => {
+    // Verbatim from the pinned llama-server rejecting an unknown value; a
+    // profile that names a v1.1.0-only type on an older backend fails here.
+    const matched = matchKnownServerErrors(
+      'error while handling argument "--spec-type": unknown speculative type: bogus-type\n\n' +
+        'usage:\n--spec-type none,draft-simple,draft-eagle3\n',
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].id).toBe('unknown-spec-type');
+    expect(matched[0].message).toContain('bogus-type');
+  });
+
   it('says nothing about a log it does not recognise', () => {
     expect(
       matchKnownServerErrors('0.00.100.000 I srv  update_slots: all done'),

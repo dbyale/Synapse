@@ -58,6 +58,72 @@ const SERVER_ERROR_SIGNATURES: ServerErrorSignature[] = [
     message: (match) =>
       `The Following Model Is Missing or Corrupted\n"${match[1]}"`,
   },
+  {
+    // llama.cpp's argv parser rejecting a token outright: `error: invalid
+    // argument: --foo`. In a Synapse launch the only hand-written tokens are
+    // Custom Flags rows, so the fix is in that field rather than in a switch
+    // this table could offer a Resolve button for.
+    id: 'invalid-argument',
+    pattern: /error: invalid argument:\s*(\S+)/,
+    settingId: null,
+    message: (match) =>
+      `The Inference Server Does Not Recognise "${match[1]}".\nThis build of llama.cpp has no such flag. Remove it from Profile -> Server Settings -> Custom Flags, or check the flag against the backend's version.`,
+  },
+  {
+    // A flag that exists only to say it no longer does, so the parser can name
+    // the replacement: `error while handling argument "--draft-max": the
+    // argument has been removed. use --spec-draft-n-max`. Synapse itself never
+    // emits these; a Custom Flags row does.
+    id: 'removed-argument',
+    pattern:
+      /error while handling argument "([^"]+)": the argument has been removed\.(?: use ([^\n]+))?/i,
+    settingId: null,
+    message: (match) =>
+      `"${match[1]}" No Longer Exists In This Backend.\n${
+        match[2]
+          ? `llama.cpp suggests ${match[2].trim()}. Update the Custom Flags row, or remove it.`
+          : 'Remove the flag from Profile -> Server Settings -> Custom Flags.'
+      }`,
+  },
+  {
+    // A profile can name a drafter the installed backend has never heard of:
+    // the pin may move ahead of what the user has downloaded (draft-dflash2 and
+    // draft-lilicorr are new in v1.1.0), and llama.cpp rejects the whole
+    // --spec-type value rather than skipping the unknown half.
+    id: 'unknown-spec-type',
+    pattern: /unknown speculative type:\s*(\S+)/,
+    settingId: null,
+    message: (match) =>
+      `This Backend Does Not Know The Draft Type "${match[1]}".\nInstall a newer llama.cpp in Settings -> Download Backends, or clear that draft type in Profile -> Performance -> Draft Model.`,
+  },
+  {
+    // The four DFlash-family drafters share one draft context, so llama.cpp
+    // rejects the combination outright. The profile editor keeps a selection
+    // legal; a profile written by hand or by an older build can still say it.
+    id: 'dflash-family-conflict',
+    pattern:
+      /draft-dflash, draft-dflash2, draft-dspark and draft-lilicorr cannot be combined/,
+    settingId: null,
+    message: () =>
+      'Two Draft Types That Share One Draft Model Are Both Enabled.\nKeep just one of DFlash, DFlash2, DSpark and LiliCorr in Profile -> Performance -> Draft Model.',
+  },
+  {
+    // Draft type and draft file are two settings that have to agree: llama.cpp
+    // reads the head out of the draft GGUF and refuses a type that does not
+    // match it, rather than falling back to something that works.
+    id: 'draft-type-mismatch',
+    pattern: /--spec-type (\S+) does not match the draft model: use (\S+)/,
+    settingId: null,
+    message: (match) =>
+      `The Draft Model Does Not Match The Draft Type.\nllama.cpp found a "${match[2]}" head in the draft file, but the profile asks for "${match[1]}". Pick ${match[2]} in Profile -> Performance -> Draft Model, or choose a draft file built for ${match[1]}.`,
+  },
+  {
+    id: 'draft-model-required',
+    pattern: /--spec-type (\S+) requires a DFlash draft model/,
+    settingId: null,
+    message: (match) =>
+      `The Draft Type "${match[1]}" Needs A Draft Model File.\nThis profile has none, so llama.cpp cannot build that drafter. Select a draft GGUF in Profile -> Performance -> Draft Model, or clear the draft type.`,
+  },
 ];
 
 export interface ServerErrorMatch {

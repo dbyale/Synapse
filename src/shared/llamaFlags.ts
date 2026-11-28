@@ -95,8 +95,12 @@ export function splitShellArgs(input: string): string[] {
 }
 
 // Short and long spellings of the same setting. Only names verified against the
-// pinned common/arg.cpp are listed, and deliberately NOT -h or -p: those are
-// --help and --prompt, not --host/--port, which have no short form.
+// pinned common/arg.cpp are listed, and deliberately NOT -p: that is --prompt,
+// not --port, and --host/--port have no short form at all. -h is --help, which
+// is listed below because --help is probe-owned: a custom -h row must be read as
+// that flag and kept out of the probe, not treated as an unknown token.
+// src/__tests__/llamaFlagsSurface.test.ts checks every entry against a snapshot
+// of the pinned build's own --help output.
 const FLAG_ALIASES: Record<string, string> = {
   '-c': '--ctx-size',
   '-ngl': '--n-gpu-layers',
@@ -138,6 +142,26 @@ const FLAG_ALIASES: Record<string, string> = {
   '--draft-p-min': '--spec-draft-p-min',
   '--webui': '--ui',
   '--no-webui': '--no-ui',
+  // Short forms llama.cpp registers on the same option line as the long
+  // spelling (-kvu/-no-kvu, -cb/-nocb, -ag/-no-ag). Without them a short-form
+  // custom row resolves to its own key and sits next to Synapse's copy of the
+  // same setting instead of replacing it.
+  '-kvu': '--kv-unified',
+  '-no-kvu': '--kv-unified',
+  '-cb': '--cont-batching',
+  '-nocb': '--cont-batching',
+  '-ag': '--agent',
+  '-no-ag': '--agent',
+  // --help and its --usage spelling, plus the fitter's short forms. Only the
+  // probe cares: PROBE_OWNED_KEYS drops these out of custom rows so a row
+  // cannot print a help page into the fit probe's stdout or move the floor of
+  // the solve. -v is --verbose, not --version, and stays unlisted.
+  '-h': '--help',
+  '--usage': '--help',
+  '-fit': '--fit',
+  '-fitp': '--fit-print',
+  '-fitt': '--fit-target',
+  '-fitc': '--fit-ctx',
 };
 
 // A bool pair is one setting: --ui and --no-ui write the same field, so a custom
@@ -146,6 +170,11 @@ const FLAG_ALIASES: Record<string, string> = {
 // flags Synapse forces (--metrics, --media-allow-private-urls,
 // --allow-unauthenticated-tools); the always-on one is listed in
 // FORCED_WITHOUT_NEGATION because no custom row can turn it off.
+//
+// Only pairs the pinned server and fit binaries actually register belong here.
+// --conversation/--no-conversation, for instance, is a llama-cli flag: passing
+// it to llama-server is an invalid argument, so mapping its two spellings
+// together would describe a setting the server has never had.
 const NEGATION_GROUPS: string[][] = [
   ['--ui', '--no-ui'],
   ['--kv-offload', '--no-kv-offload'],
@@ -154,7 +183,6 @@ const NEGATION_GROUPS: string[][] = [
   ['--repack', '--no-repack'],
   ['--cont-batching', '--no-cont-batching'],
   ['--agent', '--no-agent'],
-  ['--conversation', '--no-conversation'],
   ['--kv-unified', '--no-kv-unified'],
 ];
 
@@ -217,21 +245,35 @@ export const MANAGED_FLAG_KEYS = new Set<string>([
 ]);
 
 /** Synapse always emits --metrics and llama.cpp ships no --no-metrics, so a
- *  custom row cannot turn it off. Removing it means a manual launch command. */
+ *  custom row cannot turn it off. Removing it means a manual launch command.
+ *  Consumed by the arg preview and by src/__tests__/llamaFlagsSurface.test.ts,
+ *  which is what keeps the claim about --no-metrics honest. */
 export const FORCED_WITHOUT_NEGATION = ['--metrics'] as const;
 
 /** Handlers that accumulate instead of replace. Ordering cannot override these,
- *  which is the whole reason precedence is explicit. */
+ *  which is the whole reason precedence is explicit. --override-kv is the real
+ *  accumulating KV flag: its handler pushes onto params.kv_overrides, so a
+ *  second row adds another key rather than winning. (There is no --kv-overrides
+ *  in any build: that spelling only ever appears as the name of the field.) */
 export const APPEND_FLAG_KEYS = new Set<string>([
   '--override-tensor',
   '--spec-draft-override-tensor',
   '--spec-type',
   '--api-key',
-  '--kv-overrides',
+  '--override-kv',
 ]);
 
 /** Flags whose value changes the memory a model needs. The fit probe measures
- *  these, so a custom one has to reach the probe as well as the launch. */
+ *  these, so a custom one has to reach the probe as well as the launch.
+ *
+ *  Membership means the probe can actually be asked about it: llama-fit-params
+ *  registers a narrower flag set than llama-server, and every entry here except
+ *  the five vision flags is in its --help output. The vision flags stay because
+ *  they describe the launch, and pushIfSupported drops them from the probe with
+ *  a warning — an estimate that leaves the projector out is honest, one that
+ *  crashed the probe would not be. That is also why --kv-unified is not here:
+ *  the fitter has no idea what the unified KV pool costs, so forwarding it would
+ *  only add a warning to a measurement that cannot price it. */
 export const MEMORY_RELEVANT_KEYS = new Set<string>([
   '--cache-type-k',
   '--cache-type-v',
@@ -277,7 +319,11 @@ export const PLACEMENT_PIN_KEYS = new Set<string>([
 
 /** Owned by the probe itself: it names the model, the context and the layer
  *  count it is measuring, and asks for its own output format. A custom row
- *  naming one of these never reaches the probe. */
+ *  naming one of these never reaches the probe — and it has to stay that way for
+ *  --help and --version too, because either one makes llama-fit-params print and
+ *  exit, which reads as a probe that produced no numbers. --fit-ctx belongs with
+ *  the other fitter flags: it sets the floor of the solve, so only the probe's
+ *  own run may choose it. */
 export const PROBE_OWNED_KEYS = new Set<string>([
   '--model',
   '--ctx-size',
@@ -286,9 +332,9 @@ export const PROBE_OWNED_KEYS = new Set<string>([
   '--override-tensor',
   '--device',
   '--fit',
+  '--fit-ctx',
   '--fit-print',
   '--fit-target',
-  '--fit-verbose',
   '--list-devices',
   '--help',
   '--version',

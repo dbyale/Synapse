@@ -38,7 +38,7 @@ export interface BackendMarker {
 // Only used when package.json cannot be read (a packaged app always ships one).
 // Keep in step with binaryVersions.llama — this string builds the download
 // URLs, so a stale value points at a backend we no longer support.
-const FALLBACK_LLAMA_VERSION = 'b12359';
+const FALLBACK_LLAMA_VERSION = 'b12774';
 
 function readPinnedLlamaVersion(): string {
   try {

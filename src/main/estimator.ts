@@ -45,6 +45,7 @@ import {
   PROBE_OWNED_KEYS,
   type FlagGroup,
 } from '../shared/llamaFlags';
+import { parseLlamaFlagHelp } from '../shared/llamaHelp';
 
 // Re-exported for the launch path: llama-server, like every probe, only loads
 // the first part of a split GGUF.
@@ -167,10 +168,13 @@ async function getSupportedFlags(fitPath: string): Promise<Set<string>> {
     timeout: 30000,
     maxBuffer: 16 * MiB,
   });
-  const flags = new Set<string>();
-  (stdout.match(/--[a-z0-9][a-z0-9-]*/g) ?? []).forEach((f) => flags.add(f));
-  helpCache.set(fitPath, flags);
-  return flags;
+  // Line-oriented, not a global /--[\w-]+/ scrape: that counts flags named
+  // inside another flag's description (llama-fit-params' --hf text names
+  // --no-mmproj, a flag it rejects with "invalid argument"), so a probe could be
+  // handed a token the binary never registered and die before printing numbers.
+  const { accepted } = parseLlamaFlagHelp(stdout);
+  helpCache.set(fitPath, accepted);
+  return accepted;
 }
 
 async function resolveFitPath(): Promise<string> {

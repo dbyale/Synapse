@@ -265,11 +265,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   onChatSystemStatus: (
-    callback: (data: { phase: string; message: string }) => void,
+    callback: (data: {
+      phase: string;
+      message: string;
+      progress?: number;
+    }) => void,
   ) => {
     const listener = (
       _event: IpcRendererEvent,
-      data: { phase: string; message: string },
+      data: { phase: string; message: string; progress?: number },
     ) => callback(data);
     ipcRenderer.on('chat:system-status', listener);
     return () => ipcRenderer.removeListener('chat:system-status', listener);

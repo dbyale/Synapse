@@ -63,6 +63,13 @@ import ConfirmDialog from './ConfirmDialog';
 import { sameSettingValue } from '../../shared/extensionSettings';
 import { groupRows, MANAGED_FLAG_KEYS } from '../../shared/llamaFlags';
 import {
+  SPEC_TYPE_DFLASH_FAMILY,
+  specTypesPriceDraftPMin,
+  specTypesRequireDraftModel,
+  specTypesUseDraftModel,
+  toggleSpecType,
+} from '../../shared/specTypes';
+import {
   normalizeExternalServerUrl,
   isValidExternalServerUrl,
   externalServerSecretScope,
@@ -136,6 +143,7 @@ import {
   RAM_LABEL_TOOLTIP,
   DRAFT_MODEL_TOOLTIP,
   SPEC_TYPE_TOOLTIP,
+  SPEC_TYPE_DFLASH_TOOLTIP,
   DRAFT_N_MAX_TOOLTIP,
   DRAFT_N_MIN_TOOLTIP,
   DRAFT_P_SPLIT_TOOLTIP,
@@ -4515,6 +4523,11 @@ function MemoryOptionsPage({
 
 // ── Draft Model (Speculative Decoding) subpage ──
 
+// The --spec-type vocabulary the pinned llama.cpp accepts, grouped by what each
+// type needs. src/__tests__/llamaFlagsSurface.test.ts checks these values (and
+// nothing else) against the value list the pinned build prints, so an upstream
+// type shows up as a failing test rather than a button that starts a server
+// which refuses the argument.
 const SPEC_TYPE_OPTIONS = [
   {
     value: 'draft-mtp',
@@ -4526,15 +4539,43 @@ const SPEC_TYPE_OPTIONS = [
   {
     value: 'draft-eagle3',
     label: 'EAGLE3',
-    group: 'internal',
+    group: 'model',
     tooltip:
-      "Uses the model's EAGLE3-style draft heads — no external model needed.",
+      'Uses an EAGLE3 draft head from an external draft model. llama.cpp only runs this type when a draft model is set.',
   },
   {
     value: 'draft-simple',
     label: 'Simple',
     group: 'model',
     tooltip: 'Uses an external GGUF model as the draft model.',
+  },
+  {
+    value: 'draft-dflash',
+    label: 'DFlash',
+    group: 'model',
+    tooltip:
+      'Block-drafting DFlash head from an external draft model. Shares one draft context with the other three, and llama.cpp refuses to run two of them at once.',
+  },
+  {
+    value: 'draft-dflash2',
+    label: 'DFlash2',
+    group: 'model',
+    tooltip:
+      'DFlash draft with a selector head. The draft model must be a DFlash2 file or llama.cpp rejects the pair.',
+  },
+  {
+    value: 'draft-dspark',
+    label: 'DSpark',
+    group: 'model',
+    tooltip:
+      'DFlash draft with a Markov head. The draft model must be a DSpark file or llama.cpp rejects the pair.',
+  },
+  {
+    value: 'draft-lilicorr',
+    label: 'LiliCorr',
+    group: 'model',
+    tooltip:
+      'DFlash draft with a scorer head. The draft model must be a LiliCorr file or llama.cpp rejects the pair.',
   },
   {
     value: 'ngram-simple',
@@ -4622,15 +4663,29 @@ function DraftModelPage({
   onSetSpecDraftPMin: (v: string) => void;
   onOpenDraftModelModal: () => void;
 }) {
-  const hasSimple = editSpecType.includes('draft-simple');
-  const noSpec = editSpecType.length === 0;
+  // Which draft types need a file, and which ignore the draft thresholds, is
+  // llama.cpp's rule, not a preference — shared/specTypes.ts states it once so
+  // the launch builder and this page cannot disagree about whether a draft model
+  // is even read.
+  const wantsDraftModel = specTypesUseDraftModel(editSpecType);
+  const needsDraftModel = specTypesRequireDraftModel(editSpecType);
+  const draftModelMissing = wantsDraftModel && !editDraftModelFilename;
+  // llama.cpp reads --spec-draft-p-min differently per drafter: the n-gram
+  // drafters ignore it and DSpark spends it as the cutoff of its Markov head.
+  // Saying so here is cheaper than a slider that appears to do nothing.
+  const dflashSelected = editSpecType.some((type) =>
+    SPEC_TYPE_DFLASH_FAMILY.includes(type),
+  );
+  const dsparkSelected = editSpecType.includes('draft-dspark');
+  const draftPMinNote =
+    editSpecType.length === 0 || specTypesPriceDraftPMin(editSpecType)
+      ? ''
+      : dsparkSelected
+        ? 'DSpark reads Draft P Min as the cutoff of its own Markov head, not as an acceptance floor.'
+        : 'None of the selected draft types compare a draft probability, so llama.cpp ignores Draft P Min.';
 
   const handleToggleType = (value: string) => {
-    if (editSpecType.includes(value)) {
-      onSetSpecType(editSpecType.filter((t) => t !== value));
-    } else {
-      onSetSpecType([...editSpecType, value]);
-    }
+    onSetSpecType(toggleSpecType(editSpecType, value));
   };
 
   return (
@@ -4681,10 +4736,32 @@ function DraftModelPage({
             </div>
           );
         })}
+        {dflashSelected && (
+          <InfoTooltip
+            content={SPEC_TYPE_DFLASH_TOOLTIP}
+            side="right"
+            hideIcon
+            title="DFlash family"
+          >
+            <p
+              style={{
+                fontSize: '12px',
+                color: 'var(--text-secondary)',
+                margin: '10px 0 0',
+                lineHeight: 1.45,
+              }}
+            >
+              DFlash-family types share one draft model and exclude each other:
+              selecting one here clears the others.
+            </p>
+          </InfoTooltip>
+        )}
       </div>
 
-      {/* Draft model file selector — only shown when draft-simple is active */}
-      {hasSimple && (
+      {/* Draft model file selector — shown for every type that reads a draft
+          model. draft-mtp can run without one (its heads live in the target
+          file); the model-backed types silently stop drafting without it. */}
+      {wantsDraftModel && (
         <div className="epm-section" style={{ marginTop: '20px' }}>
           <InfoTooltip
             content="A smaller GGUF model used as the draft model for speculative decoding."
@@ -4717,6 +4794,19 @@ function DraftModelPage({
             </div>
             <ChevronRight size={16} className="epm-section-card__chevron" />
           </div>
+          {draftModelMissing && needsDraftModel && (
+            <p
+              style={{
+                fontSize: '12px',
+                color: 'var(--text-secondary)',
+                margin: '8px 0 0',
+                lineHeight: 1.45,
+              }}
+            >
+              These draft types need a draft model file. Without one, llama.cpp
+              skips them and the server answers without speculative decoding.
+            </p>
+          )}
         </div>
       )}
 
@@ -4776,6 +4866,18 @@ function DraftModelPage({
             tooltipTitle="Draft P Min"
           />
         </div>
+        {draftPMinNote && (
+          <p
+            style={{
+              fontSize: '12px',
+              color: 'var(--text-secondary)',
+              margin: '8px 0 0',
+              lineHeight: 1.45,
+            }}
+          >
+            {draftPMinNote}
+          </p>
+        )}
       </div>
     </>
   );
@@ -6584,6 +6686,11 @@ export default function EditProfileModal({
   const [editSpecType, setEditSpecType] = useState<string[]>(
     profile?.specType ?? [],
   );
+  // Whether a draft model file is still something the engine reads. Saved with
+  // the profile, not just shown: llama.cpp decides which draft types need a
+  // sidecar (shared/specTypes.ts), and a pick that is dropped because the old
+  // selection was draft-simple-free would vanish on save.
+  const keepsDraftModel = specTypesUseDraftModel(editSpecType);
   const [editDraftModelAuthor, setEditDraftModelAuthor] = useState(
     profile?.draftModelAuthor ?? '',
   );
@@ -6848,15 +6955,12 @@ export default function EditProfileModal({
         moeCacheCpuShare: parseFloat(editMoeCacheCpuShare) || undefined,
         lazyMode: editLazyMode === 'auto' ? undefined : editLazyMode,
         specType: editSpecType,
-        draftModelAuthor:
-          (editSpecType.includes('draft-simple') && editDraftModelAuthor) ||
-          undefined,
-        draftModelFolder:
-          (editSpecType.includes('draft-simple') && editDraftModelFolder) ||
-          undefined,
+        // Kept whenever a selected type can use a draft file, so switching from
+        // draft-simple to draft-eagle3 does not quietly delete the pick.
+        draftModelAuthor: (keepsDraftModel && editDraftModelAuthor) || undefined,
+        draftModelFolder: (keepsDraftModel && editDraftModelFolder) || undefined,
         draftModelFilename:
-          (editSpecType.includes('draft-simple') && editDraftModelFilename) ||
-          undefined,
+          (keepsDraftModel && editDraftModelFilename) || undefined,
         specDraftNMax: parseFloat(editSpecDraftNMax),
         specDraftNMin: parseFloat(editSpecDraftNMin),
         specDraftPSplit: parseFloat(editSpecDraftPSplit),
@@ -7757,15 +7861,10 @@ export default function EditProfileModal({
       tensorOverrides: editTensorOverrides ?? null,
       videoSettings: buildVideoSettings(),
       specType: editSpecType.length > 0 ? editSpecType : undefined,
-      draftModelAuthor:
-        (editSpecType.includes('draft-simple') && editDraftModelAuthor) ||
-        undefined,
-      draftModelFolder:
-        (editSpecType.includes('draft-simple') && editDraftModelFolder) ||
-        undefined,
+      draftModelAuthor: (keepsDraftModel && editDraftModelAuthor) || undefined,
+      draftModelFolder: (keepsDraftModel && editDraftModelFolder) || undefined,
       draftModelFilename:
-        (editSpecType.includes('draft-simple') && editDraftModelFilename) ||
-        undefined,
+        (keepsDraftModel && editDraftModelFilename) || undefined,
       specDraftNMax: parseFloat(editSpecDraftNMax),
       specDraftNMin: parseFloat(editSpecDraftNMin),
       specDraftPSplit: parseFloat(editSpecDraftPSplit),

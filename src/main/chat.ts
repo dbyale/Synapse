@@ -64,6 +64,7 @@ import {
   splitShellArgs,
   type FlagGroup,
 } from '../shared/llamaFlags';
+import { specTypesUseDraftModel } from '../shared/specTypes';
 import { getSecret, hasSecret } from './secretStore';
 
 // Re-exported: the arg splitter belongs with the rest of the flag surface in
@@ -1049,10 +1050,16 @@ export function buildLlamaServerArgs(
           ),
         )
       : undefined;
+    // Every draft-* type but draft-mtp drafts from a second GGUF, and llama.cpp
+    // gates those implementations on ctx_dft — which only --spec-draft-model
+    // creates. Leaving the file out does not fail the launch: the type is skipped
+    // and the run is simply not speculative. draft-mtp builds its draft context
+    // against the target model instead, so a draft file is optional there, but if
+    // the profile has one llama.cpp prefers it. ngram-* types load nothing.
     if (
       draftModelPath &&
       fs.existsSync(draftModelPath) &&
-      profile.specType.includes('draft-simple')
+      specTypesUseDraftModel(profile.specType)
     ) {
       spawnArgs.push('--spec-draft-model', draftModelPath);
     }
@@ -1075,6 +1082,14 @@ export function buildLlamaServerArgs(
         profile.specDraftPSplit.toFixed(2),
       );
     }
+    // p-min is the acceptance floor of a *greedy* draft, and greedy is still
+    // llama.cpp's default (--spec-draft-sampling, common.h: probabilistic =
+    // false), so emitting a non-default value says what the run does. Two ways
+    // to make it mean less exist and both come from custom rows, not from here:
+    // n-gram candidates carry no probability to compare against, and
+    // --spec-draft-sampling probabilistic makes llama.cpp warn that p-min
+    // "stops sampled drafts early". Keeping the value out of argv when it equals
+    // the default is what keeps that pair from showing up unasked.
     if (profile.specDraftPMin !== undefined && profile.specDraftPMin !== 0.0) {
       spawnArgs.push('--spec-draft-p-min', profile.specDraftPMin.toFixed(2));
     }
@@ -1328,6 +1343,177 @@ export function clampDrySequenceBreakers(
       `${MAX_DRY_SEQUENCE_BREAKERS}.`,
   );
   return breakers.slice(0, MAX_DRY_SEQUENCE_BREAKERS);
+}
+
+// ── Startup progress from GET /models/sse ────────────────────────
+// The /health poll answers "is it up yet"; it cannot say what the server is
+// doing, and it cannot say that the server has already given up. llama.cpp v1.1.0
+// closes both gaps in single-model mode: server_run_instance registers
+// /models/sse and broadcasts
+//
+//   data: {"model":…,"event":"status_change","data":{"status":"loading",
+//         "progress":{"stages":[…],"current":"text_model","value":0.62}}}
+//
+// and, when the load fails, {"status":"unloaded","exit_code":1} — which is the
+// difference between a card that updates and a startup that sits out the whole
+// wait budget before reporting a model that died in the first second. The
+// endpoint is exempt from llama.cpp's "not ready yet" middleware, so it answers
+// while the model is loading; it does not exist in router mode or in builds
+// before v1.1.0, and both cases fall back to the plain /health poll.
+interface ModelLoadWatch {
+  /** Set when the server said it will not come up. */
+  failed: boolean;
+  /** Overall load percent (0-100) as the server last reported it; -1 until the
+   *  server reports progress, so a backend without the route keeps a blank bar. */
+  progress: number;
+  /** Ends the stream. Idempotent, and required once the poll finishes. */
+  close(): void;
+}
+
+/**
+ * Splits whole SSE frames out of the stream buffer and returns the events they
+ * carry plus what is left over: a frame can arrive across two reads, and llama
+ * cpp separates them with a blank line (`data: {json}\n\n`, with no `event:`
+ * line). Exported so the wire format is pinned by src/__tests__/modelLoadWatch
+ * against the frames a pinned build really sent.
+ */
+export function takeModelLoadFrames(buffer: string): {
+  rest: string;
+  events: any[];
+} {
+  const events: any[] = [];
+  let rest = buffer;
+  let boundary = rest.indexOf('\n\n');
+  while (boundary >= 0) {
+    const frame = rest.slice(0, boundary);
+    rest = rest.slice(boundary + 2);
+    const payload = frame
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+      .join('');
+    if (payload) {
+      try {
+        events.push(JSON.parse(payload));
+      } catch {
+        // A frame this process cannot read is not worth killing the startup
+        // over: the /health poll decides the outcome either way.
+      }
+    }
+    boundary = rest.indexOf('\n\n');
+  }
+  return { rest, events };
+}
+
+/** The server's own verdict that the model is not coming up: it sends this and
+ *  exits (ctx_http.join(), then return 1). The key order in the frame is not
+ *  stable, hence the parse rather than a substring test. */
+export function isModelLoadFailure(event: any): boolean {
+  return (
+    event?.event === 'status_change' &&
+    event?.data?.status === 'unloaded' &&
+    Boolean(event?.data?.exit_code)
+  );
+}
+
+/**
+ * The load as one percent (0-100), or null for an event that carries no
+ * progress. `value` is the fraction of the *current stage* only, and a load has
+ * up to three of them - text_model, then spec_model (draft or MTP), then
+ * mmproj_model (server-context.cpp builds that list and fires them in that
+ * order) - so the raw number restarts at 0 every time a stage ends. Weighing it
+ * by the stage's position is what makes one bar out of three:
+ *
+ *   stages [text_model]                 current text_model     0.42 ->  42
+ *   stages [text_model, spec_model]     current spec_model     0.10 ->  55
+ *
+ * A stage can also report out of order (the projector is measured before the
+ * weights load), so the watcher only ever moves the bar forward.
+ */
+export function loadEventProgress(event: any): number | null {
+  if (!event || event.event !== 'status_change') return null;
+  const { data } = event;
+  if (!data) return null;
+  if (data.status === 'loaded') return 100;
+  if (data.status !== 'loading') return null;
+  const { progress } = data;
+  const value = Number(progress?.value);
+  if (!Number.isFinite(value)) return null;
+  const stages = Array.isArray(progress.stages) ? progress.stages : [];
+  const total = stages.length > 0 ? stages.length : 1;
+  const at = stages.indexOf(progress.current);
+  const overall = ((at >= 0 ? at : 0) + Math.max(0, value)) / total;
+  return Math.max(0, Math.min(100, Math.round(overall * 100)));
+}
+
+function watchModelLoad(
+  host: string,
+  port: number,
+  apiKey: string | null,
+): ModelLoadWatch {
+  const controller = new AbortController();
+  const watch: ModelLoadWatch = {
+    failed: false,
+    progress: -1,
+    close: () => controller.abort(),
+  };
+
+  const readLoadStream = async (): Promise<void> => {
+    // llama.cpp binds the port a moment after the process starts, so the first
+    // attempts are usually ECONNREFUSED rather than an answer. Retry until
+    // something answers, and stop at any answer that is not a stream: 404 is a
+    // backend older than v1.1.0 (no such route in single-model mode), 401 would
+    // mean the key the launch used is not the key this process has. Either one
+    // means "keep polling /health".
+    let res: Response | null = null;
+    const deadline = Date.now() + 15000;
+    while (!res && Date.now() < deadline) {
+      try {
+        const attempt = await fetch(`http://${host}:${port}/models/sse`, {
+          headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+          signal: controller.signal,
+        });
+        if (attempt.ok) res = attempt;
+        else return;
+      } catch {
+        if (controller.signal.aborted) return;
+        await new Promise((resolve) => {
+          setTimeout(resolve, 250);
+        });
+      }
+    }
+    if (!res || !res.body) return;
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = takeModelLoadFrames(buffer);
+      buffer = frames.rest;
+      frames.events.forEach((event) => {
+        if (isModelLoadFailure(event)) {
+          watch.failed = true;
+          return;
+        }
+        const progress = loadEventProgress(event);
+        if (progress !== null) {
+          // Forward only: llama.cpp weights nothing across stages, so a stage
+          // that reports early (the projector is measured before the weights
+          // load) would otherwise drag the bar backwards.
+          watch.progress = Math.max(watch.progress, progress);
+        }
+      });
+    }
+  };
+
+  // Background reader: the /health poll below is what decides the startup, so a
+  // stream that closes on purpose or dies with the process is nothing to report.
+  readLoadStream().catch(() => {});
+
+  return watch;
 }
 
 // --- Build request body, only including profile fields that are defined ---
@@ -1706,7 +1892,11 @@ const EXTERNAL_DEFAULT_CONTEXT_SIZE = 4096;
 
 async function loadExternalProfile(
   profile: Profile,
-  onStatus?: (data: { phase: string; message: string }) => void,
+  onStatus?: (data: {
+    phase: string;
+    message: string;
+    progress?: number;
+  }) => void,
 ): Promise<{
   success: boolean;
   error?: string;
@@ -1821,7 +2011,11 @@ async function loadExternalProfile(
 
 export async function loadProfile(
   profile: Profile,
-  onStatus?: (data: { phase: string; message: string }) => void,
+  onStatus?: (data: {
+    phase: string;
+    message: string;
+    progress?: number;
+  }) => void,
 ): Promise<{
   success: boolean;
   error?: string;
@@ -2213,27 +2407,63 @@ export async function loadProfile(
         return Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 200;
       })();
       const STARTUP_WAIT_SEC = startupTimeoutSec;
-      for (let i = 0; i < STARTUP_WAIT_SEC; i++) {
-        // Abort immediately if server was shut down while still loading (all phases).
-        // An unexpected exit (crash) surfaces the friendly preset or stderr
-        // tail instead of the generic shutdown message so the error card has
-        // something to show.
-        if (serverProcess !== proc) {
-          if (serverStopRequested) {
-            throw new Error('Server shutdown requested');
+      // /models/sse is the server's own account of the load: it says which stage
+      // it is in, how far along that stage is, and — unlike /health, which only
+      // answers 503 until the model is up — when the load has already failed. The
+      // stream is closed either way, so the /health poll stays the authority on
+      // being ready and the SSE feed only sharpens what the wait looks like.
+      const loadEndpoint = resolveServerEndpoint(profile);
+      const loadWatch = watchModelLoad(
+        loadEndpoint.host,
+        loadEndpoint.port,
+        activeApiKey,
+      );
+      let shownLoadProgress = -1;
+      try {
+        for (let i = 0; i < STARTUP_WAIT_SEC; i++) {
+          // Abort immediately if server was shut down while still loading (all phases).
+          // An unexpected exit (crash) surfaces the friendly preset or stderr
+          // tail instead of the generic shutdown message so the error card has
+          // something to show.
+          if (serverProcess !== proc) {
+            if (serverStopRequested) {
+              throw new Error('Server shutdown requested');
+            }
+            const detail = getServerErrorDetail();
+            throw serverStartupError(`Inference server crashed.\n${detail}`);
           }
-          const detail = getServerErrorDetail();
-          throw serverStartupError(`Inference server crashed.\n${detail}`);
+          if (loadWatch.failed) {
+            // llama.cpp sent {"status":"unloaded","exit_code":1} and is already
+            // on its way out (ctx_http.join() before return 1). Reporting now
+            // saves the rest of the wait budget, and the stderr tail is the part
+            // that says why.
+            const detail = getServerErrorDetail();
+            throw serverStartupError(
+              `Inference server could not load the model.\n${detail}`,
+            );
+          }
+          if (loadWatch.progress > shownLoadProgress) {
+            // Same card, same bar as the profile preload: the label never
+            // changes, the number only moves the bar.
+            shownLoadProgress = loadWatch.progress;
+            onStatus?.({
+              phase: 'starting',
+              message: 'Loading AI Model…',
+              progress: shownLoadProgress,
+            });
+          }
+          try {
+            const { host, port } = resolveServerEndpoint(profile);
+            const res = await fetch(`http://${host}:${port}/health`);
+            if (res.ok) {
+              ready = true;
+              break;
+            }
+          } catch (e) {}
+          await new Promise((r) => setTimeout(r, 1000));
         }
-        try {
-          const { host, port } = resolveServerEndpoint(profile);
-          const res = await fetch(`http://${host}:${port}/health`);
-          if (res.ok) {
-            ready = true;
-            break;
-          }
-        } catch (e) {}
-        await new Promise((r) => setTimeout(r, 1000));
+      } finally {
+        loadWatch.close();
       }
 
       if (!ready) {

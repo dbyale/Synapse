@@ -562,7 +562,11 @@ declare global {
         }) => void,
       ) => () => void;
       onChatSystemStatus: (
-        callback: (data: { phase: string; message: string }) => void,
+        callback: (data: {
+          phase: string;
+          message: string;
+          progress?: number;
+        }) => void,
       ) => () => void;
       onChatSystemDone: (
         callback: (data: {

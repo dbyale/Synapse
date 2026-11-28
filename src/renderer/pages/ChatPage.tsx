@@ -4274,6 +4274,14 @@ export default function ChatPage() {
           data.phase as 'solving' | 'starting' | 'preloading' | 'ready',
         );
         setSystemStatusMessage(data.message);
+        // The startup card carries one bar through both halves of a cold load:
+        // llama-server's own load percent, then the prompt preload's percent.
+        // A status with no number (a backend with no /models/sse, or the solve
+        // phase before anything is measurable) leaves the bar empty rather than
+        // reusing the last phase's value.
+        setSystemProgress(
+          typeof data.progress === 'number' ? data.progress : 0,
+        );
       },
     );
 
@@ -5397,6 +5405,21 @@ export default function ChatPage() {
     await window.electronAPI.chatRespondInput(sessionId, response);
   };
 
+  // One card and one bar for both halves of a cold load: llama-server reports
+  // its own load percent while the model comes up, then the prompt preload
+  // reports its percent. The sentence on the card stays put, only the bar moves
+  // - and a backend that reports no percent (before v1.1.0) keeps a plain card.
+  const systemBar =
+    systemPhase === 'preloading' ||
+    (systemPhase === 'starting' && systemProgress > 0);
+  const systemLabel =
+    systemPhase === 'preloading' ? 'Loading Profile…' : systemStatusMessage;
+  const systemPercent =
+    systemPhase === 'preloading' || systemProgress > 0
+      ? ` (${systemProgress}%)`
+      : '';
+  const systemProgressLabel = `${systemLabel}${systemPercent}`;
+
   return (
     <div
       className="chat-page-shell"
@@ -5841,12 +5864,10 @@ export default function ChatPage() {
             <div className="chat-indicator">
               <div className="chat-indicator__spinner" />
               <span className="chat-indicator__label">
-                {systemPhase === 'preloading'
-                  ? `Loading Profile… (${systemProgress}%)`
-                  : systemStatusMessage}
+                {systemProgressLabel}
               </span>
             </div>
-            {systemPhase === 'preloading' && (
+            {systemBar && (
               <div className="chat-progress-bar">
                 <div
                   className="chat-progress-bar__fill"
