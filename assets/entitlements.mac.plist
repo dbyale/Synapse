@@ -4,5 +4,10 @@
   <dict>
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
+    <!-- Voice input. Hardened runtime without this entitlement makes a
+         getUserMedia() call fail before the system prompt can appear, so the
+         microphone button would look broken rather than unauthorised. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
   </dict>
 </plist>

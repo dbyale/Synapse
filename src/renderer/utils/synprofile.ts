@@ -246,6 +246,19 @@ function normalizeProfile(
   }
   sanitizeProfileToolSettings(profile, getSettingsDef);
 
+  // A voice preset id names something in this machine's settings file, not
+  // something a file can meaningfully carry — but a stray non-string would be
+  // read as a preset id by the resolver, so it goes. An id that is not in the
+  // library is allowed through: the resolver falls back to the global preset,
+  // and the preset may be created again later.
+  if (
+    profile.speechPresetId !== undefined &&
+    (typeof profile.speechPresetId !== 'string' ||
+      !profile.speechPresetId.trim())
+  ) {
+    delete profile.speechPresetId;
+  }
+
   applyModelFields(profile, downloads);
 
   if (!Number.isFinite(profile.order)) {

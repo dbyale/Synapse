@@ -2767,6 +2767,170 @@
 }
 
 /* ============================================================================
+   VOICE INPUT
+   ============================================================================ */
+
+.chat-mic-button {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  margin-bottom: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  padding: 0;
+}
+
+.chat-mic-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.chat-mic-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Recording. This button is the only thing saying the microphone is open, so it
+   owns the colour and keeps breathing for as long as it lasts. */
+.chat-mic-button--live {
+  border-color: rgba(239, 107, 107, 0.65);
+  background: rgba(239, 107, 107, 0.12);
+  color: #ef6b6b;
+  animation: chat-mic-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes chat-mic-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 107, 107, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(239, 107, 107, 0);
+  }
+}
+
+.chat-mic-button__spin {
+  animation: chat-spin 0.9s linear infinite;
+}
+
+/* Recognising. The button is disabled while the model works, but a dimmed
+   button reads as broken rather than busy, so it keeps its colour and the
+   pointer says something is happening. */
+.chat-mic-button--busy:disabled {
+  opacity: 1;
+  cursor: progress;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* The strip sits above the row: a take has to be watchable without the input
+   box moving under the cursor mid-sentence. */
+.chat-voice-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.chat-voice-strip__meter {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+
+.chat-voice-strip__bar {
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: background-color 0.1s ease;
+}
+
+/* Lit bars alternate height so the row reads as a meter rather than as a
+   progress bar filling up. */
+.chat-voice-strip__bar--on {
+  background: var(--accent);
+}
+
+.chat-voice-strip__bar--on:nth-child(3n) {
+  height: 12px;
+}
+
+.chat-voice-strip__bar--on:nth-child(3n + 1) {
+  height: 18px;
+}
+
+.chat-voice-strip__bar--on:nth-child(3n + 2) {
+  height: 8px;
+}
+
+.chat-voice-strip__spin {
+  animation: chat-spin 0.9s linear infinite;
+}
+
+.chat-voice-strip__label {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-voice-strip__partial {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-style: italic;
+}
+
+.chat-voice-strip__error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: #ef6b6b;
+}
+
+.chat-voice-strip__dismiss,
+.chat-voice-strip__cancel {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.chat-voice-strip__dismiss {
+  display: inline-flex;
+  padding: 2px;
+}
+
+.chat-voice-strip__cancel:hover,
+.chat-voice-strip__dismiss:hover {
+  background: var(--bg-hover);
+}
+
+/* ============================================================================
    INPUT INNER WRAPPER (stacks preview above textarea)
    ============================================================================ */
 

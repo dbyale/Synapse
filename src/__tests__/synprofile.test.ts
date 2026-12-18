@@ -137,6 +137,31 @@ describe('synprofile collections', () => {
     expect(getImportedProfiles(imported)).toEqual([baseProfile]);
   });
 
+  it('carries a voice preset id and drops one that is not a string', () => {
+    // The id names a preset on the exporting machine. It is kept because the
+    // same library is often on the importing one, and an id that matches
+    // nothing simply falls back to the global preset.
+    const withPreset = serializeSynProfileCollection([
+      { ...baseProfile, speechPresetId: 'speech-abc' },
+    ]);
+    expect(
+      getImportedProfiles(parseSynProfileCollection(withPreset))[0]
+        .speechPresetId,
+    ).toBe('speech-abc');
+
+    const parsed = parseSynProfileCollection({
+      format: 'synprofile',
+      version: 1,
+      profiles: [
+        { profile: { ...baseProfile, speechPresetId: 42 } },
+        { profile: { ...baseProfile, id: 'blank', speechPresetId: '  ' } },
+      ],
+    });
+    const imported = getImportedProfiles(parsed);
+    expect(imported[0]).not.toHaveProperty('speechPresetId');
+    expect(imported[1]).not.toHaveProperty('speechPresetId');
+  });
+
   it('rejects unsupported formats, empty collections, and unsafe paths', () => {
     expect(() =>
       parseSynProfileCollection({

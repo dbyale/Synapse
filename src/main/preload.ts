@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import type { MemoryEstimate, Profile } from '../renderer/types/profile';
 import type { FailureLog } from '../shared/serverErrors';
+import type {
+  LocalAsrModel,
+  SpeechContextBudget,
+  SpeechEvent,
+  SpeechStatus,
+  SpeechTranscribeRequest,
+  SpeechTranscribeResult,
+} from '../shared/speechTypes';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // Environment. Mirrors the main-process dev check (menu.ts, main.ts):
@@ -544,6 +552,54 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('mcp:changed', subscription);
     return () => {
       ipcRenderer.removeListener('mcp:changed', subscription);
+    };
+  },
+
+  // ── Voice input ──
+  // The recogniser is a second llama-server, so nothing here refers to the chat
+  // server: preparing speech never loads the chat profile, and unloading it
+  // never touches one.
+  getSpeechStatus: (): Promise<SpeechStatus> =>
+    ipcRenderer.invoke('speech:getStatus'),
+  // Fired when the microphone opens, so the model reload runs under the
+  // recording instead of in front of the transcript.
+  prepareSpeech: (): Promise<SpeechStatus> =>
+    ipcRenderer.invoke('speech:prepare'),
+  // The microphone closed without a clip: gives back the long hold `prepare`
+  // took, so a press that produced nothing does not keep the server up.
+  speechIdle: (): Promise<void> => ipcRenderer.invoke('speech:idle'),
+  transcribeSpeech: (
+    request: SpeechTranscribeRequest,
+  ): Promise<SpeechTranscribeResult> =>
+    ipcRenderer.invoke('speech:transcribe', request),
+  cancelSpeech: (jobId: string): Promise<boolean> =>
+    ipcRenderer.invoke('speech:cancel', jobId),
+  unloadSpeech: (): Promise<SpeechStatus> =>
+    ipcRenderer.invoke('speech:unload'),
+  // Everything the recogniser has reported since — its own output plus the
+  // take-by-take lines from Synapse and from this page.
+  getSpeechLog: (): Promise<string> => ipcRenderer.invoke('speech:getLog'),
+  // One line from the page into that same log: the recorder knows things the main
+  // process cannot see (the microphone opened, the take's length), and a missing
+  // transcript starts with "did it ever leave the page?".
+  logSpeechActivity: (message: string): void =>
+    ipcRenderer.send('speech:log', message),
+  listSpeechModels: (): Promise<LocalAsrModel[]> =>
+    ipcRenderer.invoke('speech:listModels'),
+  getSpeechContextBudget: (): Promise<SpeechContextBudget> =>
+    ipcRenderer.invoke('speech:contextBudget'),
+  // The -ngl the recogniser would be launched with, and the backend folder that
+  // decided it — so the settings card can explain the default it is leaving in.
+  getSpeechGpuDefault: (): Promise<{
+    backendFolder: string;
+    gpuLayers: number | null;
+  }> => ipcRenderer.invoke('speech:gpuDefault'),
+  onSpeechEvent: (callback: (event: SpeechEvent) => void) => {
+    const subscription = (_event: IpcRendererEvent, payload: SpeechEvent) =>
+      callback(payload);
+    ipcRenderer.on('speech:event', subscription);
+    return () => {
+      ipcRenderer.removeListener('speech:event', subscription);
     };
   },
 });

@@ -206,6 +206,13 @@ export interface Profile {
     maxWidth?: number;
     unlimitedMaxFrames?: boolean;
   };
+  /**
+   * Voice input: the id of a speech preset this profile should use instead of
+   * the global active preset. Absent means "use the global setting"; an id that
+   * no longer exists falls back to it as well, so an imported profile can never
+   * leave dictation pointing at nothing.
+   */
+  speechPresetId?: string;
   specType?: string[];
   draftModelAuthor?: string;
   draftModelFolder?: string;

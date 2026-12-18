@@ -213,6 +213,9 @@
     ],
     "mac": {
       "notarize": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Synapse records audio for voice input and transcribes it with your local speech model."
+      },
       "target": {
         "target": "default",
         "arch": [

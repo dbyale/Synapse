@@ -15,6 +15,32 @@ import type {
   McpTransportKind,
 } from '../shared/mcp';
 import type { FailureLog } from '../shared/serverErrors';
+import type {
+  LocalAsrModel,
+  SpeechContextBudget,
+  SpeechEvent,
+  SpeechSettingsStore,
+  SpeechStatus,
+  SpeechTranscribeRequest,
+  SpeechTranscribeResult,
+} from '../shared/speechTypes';
+
+// The voice-input shapes are part of the bridge, so the renderer sees them under
+// the same import it already uses for everything else crossing IPC.
+export type {
+  AsrMatch,
+  LocalAsrModel,
+  SpeechContextBudget,
+  SpeechEvent,
+  SpeechServerState,
+  SpeechPreset,
+  SpeechSettings,
+  SpeechSettingsStore,
+  SpeechStatus,
+  SpeechTranscribeRequest,
+  SpeechTranscribeResult,
+  SpeechUsage,
+} from '../shared/speechTypes';
 
 export type BinaryKind = 'backend' | 'python';
 
@@ -141,6 +167,8 @@ export interface AppSettings {
   corsMethods?: string;
   corsHeaders?: string;
   corsCredentials?: boolean;
+  /** Voice input. Global rather than per-profile. Mirrors main/settings.ts. */
+  speech?: SpeechSettingsStore;
   disableExternalReadmes?: boolean;
   launchServerAutomatically?: boolean;
   toolConcurrencyLimit?: number;
@@ -610,6 +638,39 @@ declare global {
         >;
       }>;
       usageSetLastOpenedMonth: (monthId: string | null) => Promise<void>;
+
+      // Voice input. Mirrors src/main/speech.ts: a llama-server of its own,
+      // separate from the chat server, that sleeps between transcriptions.
+      getSpeechStatus: () => Promise<SpeechStatus>;
+      // Fires when the microphone opens, before any audio exists: it pays the
+      // model reload under the recording instead of in front of the transcript.
+      prepareSpeech: () => Promise<SpeechStatus>;
+      /** The microphone closed with nothing to transcribe: the process hold
+       *  taken for a take is given back, so a stray press does not leave the
+       *  recogniser running. */
+      speechIdle: () => Promise<void>;
+      transcribeSpeech: (
+        request: SpeechTranscribeRequest,
+      ) => Promise<SpeechTranscribeResult>;
+      cancelSpeech: (jobId: string) => Promise<boolean>;
+      unloadSpeech: () => Promise<SpeechStatus>;
+      /** Everything the recogniser has reported since — its own output, plus the
+       *  take lines from Synapse's side and the page's. What the Settings card
+       *  shows when a take fails. */
+      getSpeechLog: () => Promise<string>;
+      /** One line from the page into that same log. Fire and forget. */
+      logSpeechActivity: (message: string) => void;
+      /** Every GGUF in the library, read header-only and classified for speech. */
+      listSpeechModels: () => Promise<LocalAsrModel[]>;
+      /** What one recogniser request can hold, in tokens and in seconds. */
+      getSpeechContextBudget: () => Promise<SpeechContextBudget>;
+      /** The -ngl the recogniser would launch with, and the backend folder that
+       *  decided it — so the settings card explains the default it leaves in. */
+      getSpeechGpuDefault: () => Promise<{
+        backendFolder: string;
+        gpuLayers: number | null;
+      }>;
+      onSpeechEvent: (callback: (event: SpeechEvent) => void) => () => void;
 
       browseForFiles: (options: {
         title: string;

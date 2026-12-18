@@ -9,6 +9,7 @@ import {
   Server,
   ShieldCog,
   Boxes,
+  Mic,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -18,6 +19,7 @@ import type {
 } from '../preload.d';
 import InfoTooltip from '../components/InfoTooltip';
 import BackendSettingsSection from '../components/backend/BackendSettingsSection';
+import SpeechSettingsSection from '../components/speech/SpeechSettingsSection';
 import {
   MODELS_DIR_TOOLTIP,
   RESOURCE_ALLOCATION_TOOLTIP,
@@ -57,7 +59,7 @@ export default function SettingsPage() {
 
   const [showRestartDialog, setShowRestartDialog] = useState(false);
   const [tab, setTab] = useState<
-    'system' | 'chat' | 'security' | 'server' | 'backend'
+    'system' | 'chat' | 'security' | 'server' | 'backend' | 'speech'
   >('chat');
   const [pythonInfo, setPythonInfo] = useState<PythonInfo | null>(null);
   const [packages, setPackages] = useState<PythonPackagesSnapshot | null>(null);
@@ -172,6 +174,12 @@ export default function SettingsPage() {
           pythonDirectory: loaded?.pythonDirectory,
           pythonInstall: loaded?.pythonInstall,
           pythonRuntime: loaded?.pythonRuntime ?? 'managed',
+          // Voice input is global and has its own card, so it is carried
+          // through untouched — main owns its defaults, and its model and
+          // projector paths are already model-dir-relative. Leaving this out
+          // made every save from any tab write settings.json back without the
+          // speech block, because `triggerSave` spreads this state.
+          speech: loaded?.speech,
         };
 
         savedAllocationsRef.current = {
@@ -276,6 +284,9 @@ export default function SettingsPage() {
       };
 
       setSettings(payload);
+      // The chat page stays mounted behind Settings, so a save has to say so or
+      // voice input there keeps the preset it read when it first mounted.
+      window.dispatchEvent(new Event('settings-changed'));
       setSaveStatus('saved');
       setTimeout(() => setSaveStatus('idle'), 2000);
     } catch {
@@ -484,6 +495,13 @@ export default function SettingsPage() {
           onClick={() => setTab('backend')}
         >
           <Boxes size={16} /> Backend
+        </button>
+        <button
+          type="button"
+          className={`settings-tab ${tab === 'speech' ? 'settings-tab--active' : ''}`}
+          onClick={() => setTab('speech')}
+        >
+          <Mic size={16} /> Speech
         </button>
       </div>
 
@@ -1331,6 +1349,14 @@ export default function SettingsPage() {
             );
             triggerSave({ customBinaryPaths: paths });
           }}
+        />
+      )}
+
+      {tab === 'speech' && (
+        <SpeechSettingsSection
+          settings={settings}
+          setSettings={setSettings}
+          triggerSave={triggerSave}
         />
       )}
 

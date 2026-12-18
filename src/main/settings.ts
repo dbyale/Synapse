@@ -2,6 +2,8 @@ import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import type { BackendDownloadRecord } from '../renderer/preload.d';
+import type { SpeechSettingsStore } from '../shared/speechTypes';
+import { normalizeSpeechSettingsStore } from '../shared/speechTypes';
 
 export interface AppSettings {
   modelsDirectory: string;
@@ -31,6 +33,12 @@ export interface AppSettings {
   corsMethods?: string;
   corsHeaders?: string;
   corsCredentials?: boolean;
+  // Voice input. Global rather than per-profile: one recogniser transcribes in
+  // every profile, and the llama-server that runs it is a tool the chat borrows,
+  // not a chat profile of its own. The store holds named presets and which one
+  // is active; absent/none means voice input is off, defaults from
+  // shared/speechTypes.
+  speech?: SpeechSettingsStore;
   disableExternalReadmes?: boolean;
   launchServerAutomatically?: boolean;
   toolConcurrencyLimit?: number;
@@ -94,6 +102,21 @@ function notifyMemoryListeners(settings: AppSettings) {
   }
 }
 
+type SpeechSettingsListener = (next: SpeechSettingsStore | undefined) => void;
+
+const speechListeners = new Set<SpeechSettingsListener>();
+
+/** Fired when a saved change touches the speech backend configuration, so the
+ *  ASR server can decide whether the process it has still describes what the
+ *  settings name. The decision itself lives in main/speech.ts: only that module
+ *  knows the resolved paths and launch arguments a running process carries. */
+export function onSpeechSettingsChanged(
+  listener: SpeechSettingsListener,
+): () => void {
+  speechListeners.add(listener);
+  return () => speechListeners.delete(listener);
+}
+
 function ensureDirectory(dir: string): boolean {
   try {
     if (!fs.existsSync(dir)) {
@@ -142,6 +165,11 @@ export function loadSettings(): AppSettings {
     ensureDirectory(DEFAULT_MODELS_DIR);
   }
 
+  // Speech moved from one object to a preset store. Reading both shapes here
+  // means an existing install keeps its recogniser without a migration step,
+  // and a malformed store degrades to Off rather than crashing the launcher.
+  loadedSettings.speech = normalizeSpeechSettingsStore(loadedSettings.speech);
+
   cachedSettings = loadedSettings;
   return cachedSettings;
 }
@@ -151,6 +179,13 @@ export function saveSettings(
   suppressNotify?: boolean,
 ): void {
   const previous = cachedSettings;
+  // A caller that does not know about speech (an older payload, a settings
+  // page that predates the store) must not wipe the presets it never read.
+  if (settings.speech === undefined) {
+    settings.speech = previous?.speech;
+  } else {
+    settings.speech = normalizeSpeechSettingsStore(settings.speech);
+  }
   cachedSettings = settings;
 
   const dir = path.dirname(SETTINGS_FILE);
@@ -166,22 +201,38 @@ export function saveSettings(
     }
   }
 
-  if (suppressNotify) return;
+  if (!suppressNotify) {
+    // Notify listeners only when memory settings actually changed
+    const vramChanged = previous?.allocatedVRAM !== settings.allocatedVRAM;
+    const ramChanged = previous?.allocatedRAM !== settings.allocatedRAM;
+    const modeChanged =
+      (previous?.resourceAllocation ?? 'automatic') !==
+      (settings.resourceAllocation ?? 'automatic');
+    if (vramChanged || ramChanged || modeChanged) {
+      console.log(
+        `[Settings] Memory settings changed — ` +
+          `mode: ${previous?.resourceAllocation ?? 'automatic'} → ${settings.resourceAllocation ?? 'automatic'}, ` +
+          `VRAM: ${previous?.allocatedVRAM ?? '?'} → ${settings.allocatedVRAM ?? '?'} MB, ` +
+          `RAM: ${previous?.allocatedRAM ?? '?'} → ${settings.allocatedRAM ?? '?'} MB`,
+      );
+      notifyMemoryListeners(settings);
+    }
+  }
 
-  // Notify listeners only when memory settings actually changed
-  const vramChanged = previous?.allocatedVRAM !== settings.allocatedVRAM;
-  const ramChanged = previous?.allocatedRAM !== settings.allocatedRAM;
-  const modeChanged =
-    (previous?.resourceAllocation ?? 'automatic') !==
-    (settings.resourceAllocation ?? 'automatic');
-  if (vramChanged || ramChanged || modeChanged) {
-    console.log(
-      `[Settings] Memory settings changed — ` +
-        `mode: ${previous?.resourceAllocation ?? 'automatic'} → ${settings.resourceAllocation ?? 'automatic'}, ` +
-        `VRAM: ${previous?.allocatedVRAM ?? '?'} → ${settings.allocatedVRAM ?? '?'} MB, ` +
-        `RAM: ${previous?.allocatedRAM ?? '?'} → ${settings.allocatedRAM ?? '?'} MB`,
-    );
-    notifyMemoryListeners(settings);
+  // Speech is not suppressed by a silent save: opening a preset or changing the
+  // active profile is exactly the kind of quiet save the renderer does, and the
+  // recogniser still has to let go of a process launched from the old preset.
+  // Any change to the library can move the preset a profile resolves to, so
+  // notify on the whole block; main/speech.ts compares the running launch
+  // arguments and only ends a process that no longer matches. Editing a
+  // non-active preset, the language, or the silence stop leaves it alone.
+  const speechChanged =
+    JSON.stringify(previous?.speech) !== JSON.stringify(settings.speech) ||
+    previous?.modelsDirectory !== settings.modelsDirectory;
+  if (speechChanged) {
+    for (const listener of speechListeners) {
+      listener(settings.speech);
+    }
   }
 }
 

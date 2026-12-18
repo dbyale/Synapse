@@ -64,6 +64,17 @@ import ThinkingDropdown, {
 import SavingsModal from '../components/SavingsModal';
 import ServerLogModal from '../components/ServerLogModal';
 import ChatSearchBar from '../components/ChatSearchBar';
+import { useVoiceRecorder } from '../components/speech/useVoiceRecorder';
+import { useSpeechTranscriber } from '../components/speech/useSpeechTranscriber';
+import { logSpeech } from '../components/speech/speechLog';
+import { MicButton, VoiceStrip } from '../components/speech/VoiceControls';
+import {
+  ACCEPTED_AUDIO_EXTENSIONS,
+  isAcceptedAudioFilename,
+  resolveSpeechPreset,
+  speechIsConfigured,
+} from '../../shared/speechTypes';
+import type { SpeechStatus } from '../../shared/speechTypes';
 import { useSourcesContext } from '../context/SourcesContext';
 import type { Profile } from '../types/profile';
 import type { AppSettings, ContentPart } from '../preload.d';
@@ -1382,6 +1393,21 @@ const IMAGE_EXTENSIONS_SET = new Set(IMAGE_EXTENSIONS);
 
 const VIDEO_EXTENSIONS_SET = new Set(VIDEO_EXTENSIONS);
 
+// Recognised as audio so a dropped .m4a gets a useful message instead of being
+// treated as an unknown file. Only ACCEPTED_AUDIO_EXTENSIONS can actually be
+// transcribed; everything here is refused at the gate. `webm` is left out
+// because this app already claims it as a video container.
+const AUDIO_LIKE_EXTENSIONS = new Set([
+  'aac',
+  'amr',
+  'flac',
+  'm4a',
+  'oga',
+  'ogg',
+  'opus',
+  'wma',
+]);
+
 let pastedNameCounter = 0;
 
 const MIME_TO_VIDEO_EXT: Record<string, string> = {
@@ -1657,6 +1683,14 @@ export default function ChatPage() {
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [pendingProfileId, setPendingProfileId] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  // Voice input state lives next to the settings that switch it on: the
+  // recogniser is global, so there is no profile whose state could hold it.
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [speechStatus, setSpeechStatus] = useState<SpeechStatus | null>(null);
+  const [speechBudget, setSpeechBudget] = useState<{
+    tokens: number;
+    seconds: number;
+  } | null>(null);
   const [tps, setTps] = useState<number>(0);
   const [usageSummary, setUsageSummary] = useState<UsageStore>(EMPTY_USAGE);
   const [showSavingsModal, setShowSavingsModal] = useState(false);
@@ -2426,6 +2460,17 @@ export default function ChatPage() {
       .then((s) => setSettings(s))
       .catch(() => {});
     refreshBackendOptions();
+    // Settings keeps its own copy of the settings file while it is open. Voice
+    // input reads its preset from here, so the two have to agree again when the
+    // user saves a preset or switches the active one.
+    const reload = () => {
+      window.electronAPI
+        .loadSettings()
+        .then((s) => setSettings(s))
+        .catch(() => {});
+    };
+    window.addEventListener('settings-changed', reload);
+    return () => window.removeEventListener('settings-changed', reload);
   }, [refreshBackendOptions]);
 
   // Re-fetch every time the backend dropdown opens. ChatPage stays mounted
@@ -4409,6 +4454,45 @@ export default function ChatPage() {
     t.style.height = `${Math.min(t.scrollHeight, 220)}px`;
   };
 
+  /**
+   * Puts recognised text where the cursor is, not at the end of the box.
+   *
+   * The caret position comes from the DOM rather than from state because the
+   * DOM is what the user just moved: state updates are asynchronous and a
+   * transcript arriving a keystroke late would land on the wrong side of the
+   * cursor. Gaps are added only where the surrounding text needs one, so a
+   * transcript dropped in front of a punctuation mark does not push it away.
+   */
+  const insertAtCaret = useCallback((text: string) => {
+    const el = inputRef.current;
+    if (!el) {
+      setInputText((prev) => (prev.trim() ? `${prev} ${text}` : text));
+      logSpeech(
+        `transcript written at the end of the box (no focused input): ${text.length} characters`,
+      );
+      return;
+    }
+    const from = el.selectionStart ?? el.value.length;
+    const to = el.selectionEnd ?? el.value.length;
+    const before = el.value.slice(0, from);
+    const after = el.value.slice(to);
+    const gapBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+    const gapAfter = after.length > 0 && !/^\s/.test(after) ? ' ' : '';
+    const inserted = `${gapBefore}${text}${gapAfter}`;
+    setInputText(`${before}${inserted}${after}`);
+    logSpeech(
+      `transcript written into the chat box at position ${from}: ${text.length} characters`,
+    );
+    const caret = before.length + inserted.length;
+    requestAnimationFrame(() => {
+      if (inputRef.current !== el) return;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    });
+  }, []);
+
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer.types?.includes('Files')) {
       if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -4615,6 +4699,93 @@ export default function ChatPage() {
     );
   };
 
+  // ── Voice input ───────────────────────────────────────────────────────────
+  // A transcript is inserted at the caret and never sent. The recogniser is a
+  // lossy channel — a 1.7B model hearing "their" for "there" — and the box is
+  // where that gets corrected before it becomes a message.
+
+  // The preset this chat would dictate with: the profile's own choice when it
+  // has one that still exists, otherwise the global active preset.
+  const resolvedSpeech = useMemo(
+    () =>
+      resolveSpeechPreset(settings?.speech, selectedProfile?.speechPresetId),
+    [settings?.speech, selectedProfile?.speechPresetId],
+  );
+  const activeSpeech = resolvedSpeech.preset ?? undefined;
+
+  const transcriber = useSpeechTranscriber({
+    onText: (text) => insertAtCaret(text),
+    onStatus: setSpeechStatus,
+  });
+  const recorder = useVoiceRecorder({
+    autoStopOnSilence: activeSpeech?.autoStopOnSilence !== false,
+    maxSeconds: speechBudget?.seconds,
+    onTake: (take) => {
+      void transcriber.submit(take);
+    },
+  });
+  // Navigating away must not leave the microphone running. The layout keeps
+  // this page mounted and merely hides it (components/Layout.tsx), so a page
+  // change mid-press never runs the recorder's unmount cleanup, and the take
+  // outlives the only strip that could stop it. Ending the take here is what
+  // that cleanup always meant: what was captured still goes to the
+  // recogniser, and the recogniser's hold comes back.
+  useEffect(() => {
+    const onChatRoute =
+      location.pathname === '/' || location.pathname === '/chat';
+    if (!onChatRoute && recorder.live) {
+      logSpeech(
+        'the page changed while the microphone was open, so the take was ended',
+      );
+      void recorder.stop();
+    }
+  }, [location.pathname, recorder]);
+  // The button appears once a recogniser has been chosen. A disabled microphone
+  // that explains itself is worse than one that only shows up when it can work,
+  // and the file-ingest path says where to turn the feature on.
+  const speechConfigured = speechIsConfigured(activeSpeech);
+
+  // The clip length one recogniser request can hold. The context is a ceiling on
+  // a request, not on a press: the recorder cuts a part at this length, sends it,
+  // and keeps the microphone open, so a long dictation arrives as a sequence of
+  // parts instead of a take that stops mid-sentence.
+  useEffect(() => {
+    let cancelled = false;
+    void window.electronAPI
+      ?.getSpeechContextBudget?.()
+      .then((budget) => {
+        if (!cancelled) setSpeechBudget(budget);
+      })
+      .catch(() => {});
+    void window.electronAPI
+      ?.getSpeechStatus?.()
+      .then((status) => {
+        if (!cancelled) setSpeechStatus(status);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    resolvedSpeech.preset?.id,
+    activeSpeech?.model,
+    activeSpeech?.contextSize,
+  ]);
+
+  /** Why an audio file cannot be transcribed right now, or '' when it can. */
+  const audioIngestBlockedMessage = (name: string): string => {
+    if (!isAcceptedAudioFilename(name)) {
+      // Naming the working formats beats reporting a failure the user cannot
+      // act on: the pinned llama.cpp build decodes WAV and MP3 and nothing else,
+      // which is also why the microphone path writes WAV itself.
+      return `${name} is audio in a format the recogniser cannot decode. Voice input reads ${ACCEPTED_AUDIO_EXTENSIONS.join(' and ')} files.`;
+    }
+    if (!activeSpeech?.model) {
+      return `${name} is audio. Voice input is off: choose a speech preset in Settings → Speech to transcribe it.`;
+    }
+    return '';
+  };
+
   // `force` skips the capability gate. Only the setting-prompt retry uses it:
   // the profile has just been written with image input on, and canAttachImages
   // is still this render's pre-save value.
@@ -4625,6 +4796,20 @@ export default function ChatPage() {
     const isVideo =
       VIDEO_EXTENSIONS_SET.has(ext) || file.type.startsWith('video/');
     const isDoc = DOC_EXTENSIONS_SET.has(ext);
+    // Audio is the one attachment type that becomes text instead of media: the
+    // recogniser turns it into words at the caret and the user sends them. The
+    // extension check comes first, so an .m4a or .webm is refused with the
+    // formats that do work rather than loaded into a model that cannot hear it.
+    if (
+      isAcceptedAudioFilename(file.name) ||
+      file.type.startsWith('audio/') ||
+      AUDIO_LIKE_EXTENSIONS.has(ext)
+    ) {
+      const blocked = audioIngestBlockedMessage(file.name);
+      if (blocked) showErrorToast(blocked);
+      else void transcriber.submitFile(file);
+      return;
+    }
     if ((isImage || isVideo) && !force && !canAttachImages) {
       const settingId = blockedSettingId(selectedProfile, isExternalProfile);
       if (settingId) openSettingPrompt(settingId, { files: [file] });
@@ -5936,6 +6121,26 @@ export default function ChatPage() {
               <span>{skipPending ? 'Skipping…' : 'Skip Thinking'}</span>
             </button>
           )}
+          {speechConfigured && (
+            <VoiceStrip
+              recorderPhase={recorder.phase}
+              transcriberPhase={transcriber.phase}
+              level={recorder.level}
+              elapsedMs={recorder.elapsedMs}
+              part={recorder.part}
+              queued={transcriber.queued}
+              partial={transcriber.partial}
+              error={recorder.error ?? transcriber.error}
+              onCancel={() => {
+                recorder.cancel();
+                transcriber.cancel();
+              }}
+              onDismissError={() => {
+                recorder.clearError();
+                transcriber.clearError();
+              }}
+            />
+          )}
           <div className="chat-input-row">
             <InfoTooltip
               content={attachTooltipFor(canAttachImages, isExternalProfile)}
@@ -5954,6 +6159,22 @@ export default function ChatPage() {
                 )}
               </button>
             </InfoTooltip>
+
+            {speechConfigured && (
+              <MicButton
+                recorderPhase={recorder.phase}
+                transcriberPhase={transcriber.phase}
+                limitSeconds={speechBudget?.seconds ?? null}
+                onStart={() => {
+                  // A new press starts the strip's text over. The recogniser is
+                  // still holding what the last take said, and those words next
+                  // to this take's meter would read as this take's.
+                  transcriber.beginTake();
+                  void recorder.start();
+                }}
+                onStop={() => void recorder.stop()}
+              />
+            )}
 
             <div className="chat-input-inner">
               {pendingMedia.length > 0 && (
@@ -6015,6 +6236,7 @@ export default function ChatPage() {
                 </div>
               )}
               <textarea
+                ref={inputRef}
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder={placeholder}

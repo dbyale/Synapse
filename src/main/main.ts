@@ -20,6 +20,7 @@ import { getBackendDir } from './backendPaths';
 import { loadSettings } from './settings';
 import { shutdownAllSandboxes } from './functions/sandboxRunner';
 import { getMcpManager } from './mcpManager';
+import * as speechService from './speech';
 import { cleanupPartFiles } from '../renderer/utils/models';
 
 // Suppress llhttp parser assertion errors from HTTP connection teardown
@@ -177,6 +178,18 @@ app.on('before-quit', async () => {
     await getMcpManager().shutdownAll();
   } catch (error) {
     console.warn('[app] MCP shutdown errors:', error);
+  }
+
+  // Voice input runs its own llama-server, and it is meant to be gone whenever
+  // it is not being used — the idle release closes it. This is the case that
+  // timer does not cover: quitting with the recogniser still working. A
+  // leftover llama-server would hold a loopback port and answer any process on
+  // the machine that found it.
+  console.log('[app] Stopping the speech recognition server...');
+  try {
+    await speechService.killServer();
+  } catch (error) {
+    console.warn('[app] Speech server shutdown errors:', error);
   }
 });
 

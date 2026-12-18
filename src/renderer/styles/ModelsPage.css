@@ -428,6 +428,23 @@
   color: var(--accent);
 }
 
+/* Speech recognition: the one capability Synapse can use directly from the
+   download page, so it is shown as its own badge rather than buried in the
+   tag pills. Kept apart from the task chip's blue because it means "this works
+   with Synapse's microphone", not "this is HuggingFace's task". */
+.model-card__asr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 200, 140, 0.35);
+  background: rgba(110, 200, 140, 0.08);
+  font-size: 13px;
+  font-weight: 500;
+  color: #79c99a;
+}
+
 .model-card__tag-pill {
   display: inline-flex;
   align-items: center;

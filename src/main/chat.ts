@@ -1446,7 +1446,7 @@ export function loadEventProgress(event: any): number | null {
   return Math.max(0, Math.min(100, Math.round(overall * 100)));
 }
 
-function watchModelLoad(
+export function watchModelLoad(
   host: string,
   port: number,
   apiKey: string | null,

@@ -13,6 +13,8 @@ import {
   GitCompare,
   Sparkles,
   Eye,
+  Mic,
+  AudioLines,
 } from 'lucide-react';
 
 export interface PipelineTagOption {
@@ -24,6 +26,16 @@ export interface PipelineTagOption {
 export const PIPELINE_TAGS: PipelineTagOption[] = [
   { id: 'text-generation', label: 'Text Generation', icon: MessageSquare },
   { id: 'image-text-to-text', label: 'Image-Text-to-Text', icon: Image },
+  {
+    id: 'automatic-speech-recognition',
+    label: 'Speech Recognition',
+    icon: Mic,
+  },
+  {
+    id: 'audio-text-to-text',
+    label: 'Audio-Text-to-Text',
+    icon: AudioLines,
+  },
   {
     id: 'text2text-generation',
     label: 'Text-to-Text Generation',

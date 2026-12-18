@@ -1,6 +1,14 @@
 import { useMemo } from 'react';
-import { ChevronRight, ChevronLeft, Download, Heart, Cpu } from 'lucide-react';
+import {
+  ChevronRight,
+  ChevronLeft,
+  Download,
+  Heart,
+  Cpu,
+  Mic,
+} from 'lucide-react';
 import type { ModelSearchResult } from '../../preload.d';
+import { ASR_PIPELINE_TAGS, classifyAsr } from '../../../shared/speechTypes';
 import { getCompanyLogoComponent } from '../../utils/companyLogos';
 import {
   formatCount,
@@ -115,6 +123,21 @@ export function ModelCardHeader({ model }: { model: ModelSearchResult }) {
     return [...new Set([...nameTags, ...apiTags])];
   }, [model.id, model.tags]);
 
+  // Voice input is worth calling out even when HuggingFace does not tag it: the
+  // GGUF mirrors of speech models frequently carry no pipeline tag at all, while
+  // their names and folder layout say what they are. `unknown` carries no
+  // evidence, so it shows nothing; and when the task chip already names the
+  // speech pipeline, this badge would only repeat it.
+  const asrBadge =
+    classifyAsr({
+      id: model.id,
+      pipelineTag: model.pipelineTag,
+      tags: model.tags,
+    }) === 'speech' &&
+    !ASR_PIPELINE_TAGS.includes(
+      (model.pipelineTag ?? '') as (typeof ASR_PIPELINE_TAGS)[number],
+    );
+
   return (
     <div className="model-card__left">
       <div
@@ -150,6 +173,28 @@ export function ModelCardHeader({ model }: { model: ModelSearchResult }) {
                 </div>
                 <div className="model-card__meta-tooltip-text">
                   {pipelineTooltipText}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {asrBadge && (
+            <div className="model-card__meta-tooltip-wrapper">
+              <span className="model-card__asr">
+                <Mic size={13} /> Voice Input
+              </span>
+              <div className="model-card__meta-tooltip">
+                <div className="model-card__meta-tooltip-title">
+                  Voice input
+                </div>
+                <div className="model-card__meta-tooltip-text">
+                  Synapse can take dictation with this model. Pick it under
+                  Settings, then Speech, to turn voice input on.
+                </div>
+                <div className="model-card__meta-tooltip-text">
+                  Most speech models keep their audio encoder in a separate
+                  mmproj file: if the recogniser says it cannot hear, choose
+                  that file beside the model.
                 </div>
               </div>
             </div>

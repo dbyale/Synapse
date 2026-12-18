@@ -11,6 +11,9 @@ interface ServerLogModalProps {
    * the heading has to say so rather than blaming a server that never ran.
    */
   source: FailureLogSource;
+  /** Overrides the heading the source implies. The recogniser is a second
+   *  llama-server, and "Server Log" alone does not say which one. */
+  heading?: string;
   onClose: () => void;
 }
 
@@ -27,6 +30,7 @@ const LOG_ARIA_LABELS: Record<FailureLogSource, string> = {
 export default function ServerLogModal({
   log,
   source,
+  heading,
   onClose,
 }: ServerLogModalProps) {
   const [copied, setCopied] = useState(false);
@@ -67,7 +71,7 @@ export default function ServerLogModal({
         aria-label={LOG_ARIA_LABELS[source]}
       >
         <div className="slm-header">
-          <h2>{LOG_HEADINGS[source]}</h2>
+          <h2>{heading ?? LOG_HEADINGS[source]}</h2>
           <button
             type="button"
             className="slm-close"

@@ -3,6 +3,10 @@ export const PIPELINE_DESCRIPTIONS: Record<string, string> = {
     'Generates text from a prompt. Ideal for chat, creative writing, and coding.',
   'image-text-to-text':
     'Processes both images and text to generate a text response (Vision models).',
+  'automatic-speech-recognition':
+    'Turns spoken audio into text. Synapse can use one of these for dictation, under Settings → Speech.',
+  'audio-text-to-text':
+    'Takes audio in and writes text out — speech recognition and audio understanding in one model.',
   'text2text-generation':
     'Converts one text sequence into another, such as translation, summarizing, or rephrasing.',
   summarization:

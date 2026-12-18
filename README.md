@@ -17,6 +17,7 @@
 - **Tool Calling**: Built-in filesystem and Git tools for AI agents to interact with your local environment
 - **Multi-Model Support**: Support for various model formats including GGUF
 - **Settings Management**: Comprehensive settings for model parameters (temperature, top-k, top-p, min-p, seed, etc.)
+- **Voice Input**: dictation through a local speech-recognition model, served by the same llama.cpp backend as chat. Named presets keep different recognisers and options side by side, one is active globally and a profile may choose its own. Its server starts when the microphone opens and closes again when it is idle, so an unused recogniser costs nothing
 
 ### Technical Highlights
 
@@ -79,6 +80,7 @@ The final setup page tracks dependency and model installs, surfaces failures wit
 - Start a conversation with your selected AI model
 - View tool calls with expandable details
 - Copy responses and manage chat history
+- Dictate with the microphone, or drop in a `.wav` / `.mp3`: the transcript lands at the cursor and is never sent on its own
 
 ### Models
 
@@ -99,6 +101,7 @@ The final setup page tracks dependency and model installs, surfaces failures wit
 - Set hardware limits (RAM/VRAM allocation)
 - Manage API keys (e.g., Hugging Face token)
 - Configure auto-detection settings
+- Speech Recognition: a library of named presets, each holding a speech model and the audio projector that belongs to it — the picker lists only recognised speech models, pairs each with its own projectors, and selects the projector when a model has exactly one — plus the language hint, GPU layers, context, and how long the recogniser may sit unused before its process is closed. One preset is the global choice, and a profile can name its own; “Off” leaves the presets in place without turning dictation on. The status card shows what the recogniser process itself reported — the command it was started with, its model load, any error it printed — and “Recogniser log” opens one timeline of the last few takes: the clip as it reached the recogniser (length, sample rate, level), the request that was made, and what came back
 
 ## Architecture
 

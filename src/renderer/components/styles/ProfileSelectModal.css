@@ -270,3 +270,103 @@
   color: var(--text-tertiary, var(--text-secondary));
   opacity: 0.7;
 }
+
+/* ── Additions for the voice-preset picker ────────────────────────────────
+   A preset has no management page of its own, so its card carries edit,
+   duplicate and delete. They sit at the end of the card's line, the way a
+   profile card's actions do — a column of icons beside one line of text reads
+   as three separate things rather than three things you can do to this one. */
+
+.psm-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.psm-header__new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.psm-header__new:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+/* The card keeps the profile card's own column layout untouched: the pick
+   button fills it, and the three actions float at the right edge, vertically
+   centered, where a card's action cluster sits on the Profiles tab. Anything
+   that made the card itself a row would re-align its text. */
+.psm-card--split {
+  position: relative;
+  padding: 14px 118px 14px 16px;
+}
+
+.psm-card__pick {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.psm-card__pick:hover {
+  background: transparent;
+}
+
+.psm-card__actions {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.psm-card__action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.psm-card__action:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.psm-card__action--danger:hover {
+  border-color: var(--danger, #ef6b6b);
+  color: var(--danger, #ef6b6b);
+}

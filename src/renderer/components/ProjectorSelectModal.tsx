@@ -14,6 +14,10 @@ interface ProjectorSelectModalProps {
   selectedFilename: string;
   onSelect: (filename: string) => void;
   onClose: () => void;
+  /** The list is the same shape wherever projectors are picked, but what a
+   *  "none" choice means differs by caller, so the heading says which one this
+   *  is. Defaults to the profile editor's wording. */
+  title?: string;
 }
 
 export default function ProjectorSelectModal({
@@ -21,6 +25,7 @@ export default function ProjectorSelectModal({
   selectedFilename,
   onSelect,
   onClose,
+  title = 'Select Projector (Optional)',
 }: ProjectorSelectModalProps) {
   const handleOverlayClick = (e: MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget) {
@@ -45,7 +50,7 @@ export default function ProjectorSelectModal({
     >
       <div className="prsm-dialog">
         <div className="prsm-header">
-          <h2>Select Projector (Optional)</h2>
+          <h2>{title}</h2>
           <button
             type="button"
             className="prsm-close"

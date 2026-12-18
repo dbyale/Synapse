@@ -35,6 +35,7 @@ import {
   Download,
   RotateCcw,
   Terminal,
+  Mic,
 } from 'lucide-react';
 import {
   Profile,
@@ -62,6 +63,7 @@ import ExtensionSettingsForm from './ExtensionSettingsForm';
 import ConfirmDialog from './ConfirmDialog';
 import { sameSettingValue } from '../../shared/extensionSettings';
 import { groupRows, MANAGED_FLAG_KEYS } from '../../shared/llamaFlags';
+import type { SpeechPreset } from '../../shared/speechTypes';
 import {
   SPEC_TYPE_DFLASH_FAMILY,
   specTypesPriceDraftPMin,
@@ -251,6 +253,10 @@ interface EditProfileModalProps {
     totalSize: number;
   }>;
   extensionGroups: ExtensionGroup[];
+  /** Voice-input presets from Settings → Speech, for the per-profile override. */
+  speechPresets: SpeechPreset[];
+  /** Name of the global active preset, shown beside "Use global setting". */
+  globalSpeechPresetName: string | null;
   onSave: (updatedProfiles: Profile[]) => void;
   onExportProfile: (profile: Profile) => Promise<void>;
   onDuplicateProfile: (profile: Profile) => void;
@@ -280,6 +286,7 @@ const PAGE_DEPTH: Record<string, number> = {
   'moe-options': 2,
   'context-shift': 1,
   'server-settings': 1,
+  'voice-input': 1,
   'cors-settings': 2,
   'custom-flags': 2,
 };
@@ -308,6 +315,7 @@ const BREADCRUMB_MAP: Record<string, { label: string; parent: string | null }> =
     'moe-options': { label: 'Mixture of Experts', parent: 'performance' },
     'context-shift': { label: 'Context Shift', parent: 'main' },
     'server-settings': { label: 'Server Settings', parent: 'main' },
+    'voice-input': { label: 'Voice Input', parent: 'main' },
     'cors-settings': { label: 'CORS', parent: 'server-settings' },
     'custom-flags': { label: 'Custom Flags', parent: 'server-settings' },
   };
@@ -402,6 +410,19 @@ const SEARCH_INDEX: SearchIndexEntry[] = [
     label: 'Server Settings',
     keywords: ['server', 'host', 'port', 'launch'],
     page: 'main',
+  },
+  {
+    id: 'main:voice-input-card',
+    label: 'Voice Input',
+    keywords: ['voice', 'speech', 'dictation', 'asr', 'microphone', 'preset'],
+    page: 'main',
+  },
+  // voice-input
+  {
+    id: 'voice-input:page',
+    label: 'Voice Input',
+    keywords: ['voice', 'speech', 'dictation', 'asr', 'microphone', 'preset'],
+    page: 'voice-input',
   },
   // system-prompt
   {
@@ -1578,6 +1599,93 @@ function MemoryBar({
   );
 }
 
+/**
+ * Per-profile voice input. The global preset is the default and the common
+ * case; a profile only stores an id when it deliberately wants another
+ * recogniser — a Polish profile pointing at the Polish-tuned preset, say.
+ */
+function VoiceInputPage({
+  presets,
+  globalPresetName,
+  value,
+  onChange,
+}: {
+  presets: SpeechPreset[];
+  globalPresetName: string | null;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const missing = !!value && !presets.some((preset) => preset.id === value);
+  return (
+    <div className="epm-voice-page">
+      <h3 className="epm-page-title">Voice Input</h3>
+      <p className="epm-page-desc">
+        Choose which recogniser preset this profile dictates with. Presets are
+        created and edited in Settings → Speech.
+      </p>
+
+      <div
+        className="epm-voice-list"
+        role="radiogroup"
+        aria-label="Voice input preset"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === ''}
+          className={`epm-voice-row${value === '' ? ' epm-voice-row--active' : ''}`}
+          onClick={() => onChange('')}
+        >
+          <span className="epm-voice-radio" aria-hidden="true" />
+          <span className="epm-voice-body">
+            <span className="epm-voice-name">Use global setting</span>
+            <span className="epm-voice-meta">
+              {globalPresetName
+                ? `${globalPresetName} — changes in Settings follow this profile.`
+                : 'Voice input is off globally.'}
+            </span>
+          </span>
+        </button>
+
+        {presets.map((preset) => {
+          const selected = value === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={`epm-voice-row${selected ? ' epm-voice-row--active' : ''}`}
+              onClick={() => onChange(preset.id)}
+            >
+              <span className="epm-voice-radio" aria-hidden="true" />
+              <span className="epm-voice-body">
+                <span className="epm-voice-name">{preset.name}</span>
+                <span className="epm-voice-meta">
+                  {(preset.model ?? '').split('/').pop() || 'No model selected'}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {presets.length === 0 && (
+        <p className="epm-voice-hint">
+          There are no voice presets yet. Create one in Settings → Speech, then
+          it will appear here.
+        </p>
+      )}
+      {missing && (
+        <p className="epm-voice-hint epm-voice-hint--warn">
+          The preset this profile used is no longer in the library. It will fall
+          back to the global setting until another one is chosen.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function MainPage({
   editName,
   setEditName,
@@ -1599,6 +1707,7 @@ function MainPage({
   editParallel,
   editCsEnabled,
   editCsTokensRemaining,
+  speechPresetLabel,
 }: {
   editName: string;
   setEditName: (v: string) => void;
@@ -1633,6 +1742,7 @@ function MainPage({
   editParallel: string;
   editCsEnabled: boolean;
   editCsTokensRemaining: string;
+  speechPresetLabel: string;
 }) {
   const IconComponent = resolveProfileIcon(editIcon);
   return (
@@ -1840,6 +1950,12 @@ function MainPage({
           onClick={() => onNavigate('context-shift')}
         />
         <SectionCard
+          icon={<Mic size={20} />}
+          title="Voice Input"
+          preview={speechPresetLabel}
+          onClick={() => onNavigate('voice-input')}
+        />
+        <SectionCard
           icon={<Settings size={20} />}
           title="Advanced Parameters"
           preview="Fine-tune how the AI generates responses."
@@ -2032,9 +2148,9 @@ function ToolsPage({
           lineHeight: 1.5,
         }}
       >
-        Choose which tools the AI can use, grouped by extension. An enabled
-        tool can also be set to <strong>Approval required</strong>, which shows
-        you every call it makes before anything runs.
+        Choose which tools the AI can use, grouped by extension. An enabled tool
+        can also be set to <strong>Approval required</strong>, which shows you
+        every call it makes before anything runs.
       </p>
       <div className="epm-tools-list">
         {extensionGroups.map(({ extension, toolKeys }) => (
@@ -2046,7 +2162,8 @@ function ToolsPage({
             onToolToggle={onToolToggle}
             approvalCount={
               toolKeys.filter(
-                (tk) => editTools.includes(tk) && editToolApprovals.includes(tk),
+                (tk) =>
+                  editTools.includes(tk) && editToolApprovals.includes(tk),
               ).length
             }
             iconName={extension.manifest.icon}
@@ -5404,325 +5521,364 @@ function ServerSettingsPage({
       ) : (
         <>
           {/* Manual Launch Toggle */}
-      <div className="epm-section" style={{ marginTop: '20px' }}>
-        <label className="epm-perf-toggle-row" style={{ paddingTop: 0 }}>
-          <InfoTooltip
-            content={MANUAL_LAUNCH_TOOLTIP}
-            side="right"
-            stretch
-            className="info-tooltip-stretch--row"
-            title="Manual Launch Command"
-          >
-            <span className="epm-perf-toggle-label">Manual Launch Command</span>
-            <div
-              className={`epm-toggle-switch${editUseCustomLaunch ? ' epm-toggle-switch--on' : ''}`}
-              onClick={() => setEditUseCustomLaunch(!editUseCustomLaunch)}
-              role="switch"
-              aria-checked={editUseCustomLaunch}
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === ' ' || e.key === 'Enter') {
-                  e.preventDefault();
-                  setEditUseCustomLaunch(!editUseCustomLaunch);
-                }
-              }}
-            >
-              <div className="epm-toggle-switch__knob" />
-            </div>
-          </InfoTooltip>
-        </label>
-        <div
-          style={{
-            fontSize: '12px',
-            color: 'var(--text-secondary)',
-            marginTop: '4px',
-            lineHeight: 1.4,
-          }}
-        >
-          {editUseCustomLaunch
-            ? 'Full replace: the command below is passed verbatim to llama-server. Include --model, --host, --port, etc. No automatic injection.'
-            : 'Automatic mode: Synapse builds the command from your settings. Add extra flags via Custom Flags submenu.'}
-        </div>
-      </div>
-
-      {!editUseCustomLaunch ? (
-        <>
           <div className="epm-section" style={{ marginTop: '20px' }}>
-            <div
-              style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="epm-section__label">Host</div>
-                <InfoTooltip
-                  content={HOST_TOOLTIP}
-                  side="bottom"
-                  stretch
-                  className="info-tooltip-stretch--col"
-                  title="Host"
+            <label className="epm-perf-toggle-row" style={{ paddingTop: 0 }}>
+              <InfoTooltip
+                content={MANUAL_LAUNCH_TOOLTIP}
+                side="right"
+                stretch
+                className="info-tooltip-stretch--row"
+                title="Manual Launch Command"
+              >
+                <span className="epm-perf-toggle-label">
+                  Manual Launch Command
+                </span>
+                <div
+                  className={`epm-toggle-switch${editUseCustomLaunch ? ' epm-toggle-switch--on' : ''}`}
+                  onClick={() => setEditUseCustomLaunch(!editUseCustomLaunch)}
+                  role="switch"
+                  aria-checked={editUseCustomLaunch}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      setEditUseCustomLaunch(!editUseCustomLaunch);
+                    }
+                  }}
                 >
-                  <input
-                    type="text"
-                    className="epm-input"
-                    value={editHost}
-                    onChange={(e) => setEditHost(e.target.value)}
-                    placeholder="127.0.0.1"
-                    style={{ marginTop: '8px' }}
-                  />
-                </InfoTooltip>
-              </div>
-              <div style={{ flex: 1, minWidth: 0, maxWidth: '240px' }}>
-                <div className="epm-section__label">Port</div>
-                <InfoTooltip
-                  content={PORT_TOOLTIP}
-                  side="bottom"
-                  stretch
-                  className="info-tooltip-stretch--col"
-                  title="Port"
-                >
-                  <input
-                    type="number"
-                    className="epm-input"
-                    value={editPort}
-                    onChange={(e) => setEditPort(e.target.value)}
-                    placeholder="9931"
-                    min="1"
-                    max="65535"
-                    style={{ marginTop: '8px' }}
-                  />
-                </InfoTooltip>
-              </div>
-            </div>
-          </div>
-
-          <div className="epm-section" style={{ marginTop: '20px' }}>
-            <div className="epm-number-grid">
-              <NumberField
-                label="Parallel Server Slot Count"
-                value={editParallel}
-                onChange={setEditParallel}
-                min="-1"
-                max="999"
-                step="1"
-                helper="Default: 1 (-1 = auto)"
-                tooltip={[
-                  'Controls how many concurrent requests the server can handle at once.',
-                  'More slots allow multiple users or simultaneous conversations but use more memory.',
-                  'Set to -1 to let the server choose automatically based on available resources.',
-                ]}
-                tooltipTitle="Parallel Server Slots"
-              />
-            </div>
-          </div>
-
-          {/* Submenu SectionCards */}
-          <div className="epm-section" style={{ marginTop: '20px' }}>
-            <div className="epm-section__label">Advanced Options</div>
+                  <div className="epm-toggle-switch__knob" />
+                </div>
+              </InfoTooltip>
+            </label>
             <div
               style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-                marginTop: '10px',
+                fontSize: '12px',
+                color: 'var(--text-secondary)',
+                marginTop: '4px',
+                lineHeight: 1.4,
               }}
             >
-              <button
-                type="button"
-                className="epm-section-card"
-                onClick={() => onNavigate('cors-settings')}
-              >
-                <div className="epm-section-card__icon">
-                  <Shield size={18} />
-                </div>
-                <div className="epm-section-card__body">
-                  <div className="epm-section-card__title">CORS</div>
-                  <div className="epm-section-card__preview">
-                    Configure cross-origin access for the llama-server API.
-                  </div>
-                </div>
-                <ChevronRight size={16} className="epm-section-card__chevron" />
-              </button>
-              <button
-                type="button"
-                className="epm-section-card"
-                onClick={() => onNavigate('custom-flags')}
-              >
-                <div className="epm-section-card__icon">
-                  <Flag size={18} />
-                </div>
-                <div className="epm-section-card__body">
-                  <div className="epm-section-card__title">Custom Flags</div>
-                  <div className="epm-section-card__preview">
-                    {customFlagsCount > 0
-                      ? `${customFlagsCount} flag${customFlagsCount === 1 ? '' : 's'}`
-                      : 'Add arbitrary llama-server flags'}
-                  </div>
-                </div>
-                <ChevronRight size={16} className="epm-section-card__chevron" />
-              </button>
+              {editUseCustomLaunch
+                ? 'Full replace: the command below is passed verbatim to llama-server. Include --model, --host, --port, etc. No automatic injection.'
+                : 'Automatic mode: Synapse builds the command from your settings. Add extra flags via Custom Flags submenu.'}
             </div>
           </div>
 
-          {/* Launch Arguments Preview (auto) */}
-          <div className="epm-section" style={{ marginTop: '20px' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                marginBottom: '8px',
-              }}
-            >
-              <div className="epm-section__label" style={{ marginBottom: 0 }}>
-                Launch Arguments
-              </div>
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '10px' }}
-              >
-                <button
-                  type="button"
-                  className={`epm-launch-args__copy ${copied ? 'epm-launch-args__copy--copied' : ''}`}
-                  onClick={handleCopy}
-                  disabled={!launchArgs || launchArgs.length === 0}
-                  title={copied ? 'Copied' : 'Copy launch command'}
-                  aria-label="Copy launch command"
+          {!editUseCustomLaunch ? (
+            <>
+              <div className="epm-section" style={{ marginTop: '20px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '12px',
+                    alignItems: 'flex-start',
+                  }}
                 >
-                  {copied ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-                <div className="epm-perf-toggle-row" style={{ padding: 0 }}>
-                  <span className="epm-perf-toggle-label">Condensed view</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="epm-section__label">Host</div>
+                    <InfoTooltip
+                      content={HOST_TOOLTIP}
+                      side="bottom"
+                      stretch
+                      className="info-tooltip-stretch--col"
+                      title="Host"
+                    >
+                      <input
+                        type="text"
+                        className="epm-input"
+                        value={editHost}
+                        onChange={(e) => setEditHost(e.target.value)}
+                        placeholder="127.0.0.1"
+                        style={{ marginTop: '8px' }}
+                      />
+                    </InfoTooltip>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0, maxWidth: '240px' }}>
+                    <div className="epm-section__label">Port</div>
+                    <InfoTooltip
+                      content={PORT_TOOLTIP}
+                      side="bottom"
+                      stretch
+                      className="info-tooltip-stretch--col"
+                      title="Port"
+                    >
+                      <input
+                        type="number"
+                        className="epm-input"
+                        value={editPort}
+                        onChange={(e) => setEditPort(e.target.value)}
+                        placeholder="9931"
+                        min="1"
+                        max="65535"
+                        style={{ marginTop: '8px' }}
+                      />
+                    </InfoTooltip>
+                  </div>
+                </div>
+              </div>
+
+              <div className="epm-section" style={{ marginTop: '20px' }}>
+                <div className="epm-number-grid">
+                  <NumberField
+                    label="Parallel Server Slot Count"
+                    value={editParallel}
+                    onChange={setEditParallel}
+                    min="-1"
+                    max="999"
+                    step="1"
+                    helper="Default: 1 (-1 = auto)"
+                    tooltip={[
+                      'Controls how many concurrent requests the server can handle at once.',
+                      'More slots allow multiple users or simultaneous conversations but use more memory.',
+                      'Set to -1 to let the server choose automatically based on available resources.',
+                    ]}
+                    tooltipTitle="Parallel Server Slots"
+                  />
+                </div>
+              </div>
+
+              {/* Submenu SectionCards */}
+              <div className="epm-section" style={{ marginTop: '20px' }}>
+                <div className="epm-section__label">Advanced Options</div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                    marginTop: '10px',
+                  }}
+                >
                   <button
                     type="button"
-                    role="switch"
-                    aria-checked={condensed}
-                    aria-label="Condensed view"
-                    className={`epm-toggle-switch${condensed ? ' epm-toggle-switch--on' : ''}`}
-                    onClick={() => onToggleCondensed(!condensed)}
+                    className="epm-section-card"
+                    onClick={() => onNavigate('cors-settings')}
                   >
-                    <div className="epm-toggle-switch__knob" />
+                    <div className="epm-section-card__icon">
+                      <Shield size={18} />
+                    </div>
+                    <div className="epm-section-card__body">
+                      <div className="epm-section-card__title">CORS</div>
+                      <div className="epm-section-card__preview">
+                        Configure cross-origin access for the llama-server API.
+                      </div>
+                    </div>
+                    <ChevronRight
+                      size={16}
+                      className="epm-section-card__chevron"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className="epm-section-card"
+                    onClick={() => onNavigate('custom-flags')}
+                  >
+                    <div className="epm-section-card__icon">
+                      <Flag size={18} />
+                    </div>
+                    <div className="epm-section-card__body">
+                      <div className="epm-section-card__title">
+                        Custom Flags
+                      </div>
+                      <div className="epm-section-card__preview">
+                        {customFlagsCount > 0
+                          ? `${customFlagsCount} flag${customFlagsCount === 1 ? '' : 's'}`
+                          : 'Add arbitrary llama-server flags'}
+                      </div>
+                    </div>
+                    <ChevronRight
+                      size={16}
+                      className="epm-section-card__chevron"
+                    />
                   </button>
                 </div>
               </div>
-            </div>
-            <div className="epm-launch-args__desc">
-              Preview of the exact command line passed to llama-server when this
-              profile is loaded.
-            </div>
-            {unsolvedOptimizer && hasModel && !launchArgsLoading && (
-              <div
-                className="epm-estimate-notice"
-                style={{ marginTop: '10px', marginBottom: '10px' }}
-              >
-                <AlertTriangle size={14} />
-                <span>
-                  GPU layers are not solved yet, so --n-gpu-layers and
-                  --ctx-size are omitted from this preview. Load the Model or
-                  Edit Context Length to solve GPU layers.
-                </span>
-              </div>
-            )}
-            <div
-              className={`epm-launch-args${condensed ? ' epm-launch-args--condensed' : ''}`}
-            >
-              {launchArgs ? (
-                <>
-                  <span className="epm-launch-args__binary">llama-server</span>
-                  {groupLaunchArgs(launchArgs).map((line) => (
-                    <div key={line.lineKey} className="epm-launch-args__line">
-                      {line.tokens.map((token) => (
-                        <span key={token.text} className={token.cls}>
-                          {token.text}
-                        </span>
-                      ))}
-                    </div>
-                  ))}
-                </>
-              ) : (
-                <span className="epm-launch-args__empty">{emptyMessage}</span>
-              )}
-            </div>
-          </div>
-        </>
-      ) : (
-        <>
-          {/* Manual mode: editable launch command reusing existing preview textarea */}
-          <div className="epm-section" style={{ marginTop: '20px' }}>
-            <InfoTooltip
-              content={MANUAL_LAUNCH_TOOLTIP}
-              side="right"
-              hideIcon
-              title="Launch Command"
-            >
-              <div className="epm-section__label">Launch Command</div>
-            </InfoTooltip>
-            <div className="epm-launch-args__desc">
-              Replaces the auto-generated command above. Paste the full command
-              or just arguments. You must include --host / --port yourself.
-              Invalid commands will fail to start – allowed per spec.
-            </div>
-            <textarea
-              className="epm-textarea epm-textarea--editor epm-launch-args--editable"
-              value={editCustomLaunchCommand}
-              onChange={(e) => setEditCustomLaunchCommand(e.target.value)}
-              placeholder='llama-server --model "/path/to/model.gguf" --ctx-size 8192 --host 127.0.0.1 --port 9931 --verbose'
-              style={{
-                minHeight: '140px',
-                fontFamily: 'Cascadia Code, JetBrains Mono, monospace',
-                fontSize: '13px',
-              }}
-            />
-          </div>
 
-          <div className="epm-section" style={{ marginTop: '20px' }}>
-            <div className="epm-section__label">
-              Advanced Options (ignored in manual)
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-                marginTop: '10px',
-                opacity: 0.6,
-              }}
-            >
-              <button
-                type="button"
-                className="epm-section-card"
-                onClick={() => onNavigate('cors-settings')}
-              >
-                <div className="epm-section-card__icon">
-                  <Shield size={18} />
-                </div>
-                <div className="epm-section-card__body">
-                  <div className="epm-section-card__title">CORS</div>
-                  <div className="epm-section-card__preview">
-                    Ignored when manual is enabled
+              {/* Launch Arguments Preview (auto) */}
+              <div className="epm-section" style={{ marginTop: '20px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    marginBottom: '8px',
+                  }}
+                >
+                  <div
+                    className="epm-section__label"
+                    style={{ marginBottom: 0 }}
+                  >
+                    Launch Arguments
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className={`epm-launch-args__copy ${copied ? 'epm-launch-args__copy--copied' : ''}`}
+                      onClick={handleCopy}
+                      disabled={!launchArgs || launchArgs.length === 0}
+                      title={copied ? 'Copied' : 'Copy launch command'}
+                      aria-label="Copy launch command"
+                    >
+                      {copied ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <div className="epm-perf-toggle-row" style={{ padding: 0 }}>
+                      <span className="epm-perf-toggle-label">
+                        Condensed view
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={condensed}
+                        aria-label="Condensed view"
+                        className={`epm-toggle-switch${condensed ? ' epm-toggle-switch--on' : ''}`}
+                        onClick={() => onToggleCondensed(!condensed)}
+                      >
+                        <div className="epm-toggle-switch__knob" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <ChevronRight size={16} className="epm-section-card__chevron" />
-              </button>
-              <button
-                type="button"
-                className="epm-section-card"
-                onClick={() => onNavigate('custom-flags')}
-              >
-                <div className="epm-section-card__icon">
-                  <Flag size={18} />
+                <div className="epm-launch-args__desc">
+                  Preview of the exact command line passed to llama-server when
+                  this profile is loaded.
                 </div>
-                <div className="epm-section-card__body">
-                  <div className="epm-section-card__title">Custom Flags</div>
-                  <div className="epm-section-card__preview">
-                    Ignored when manual is enabled
+                {unsolvedOptimizer && hasModel && !launchArgsLoading && (
+                  <div
+                    className="epm-estimate-notice"
+                    style={{ marginTop: '10px', marginBottom: '10px' }}
+                  >
+                    <AlertTriangle size={14} />
+                    <span>
+                      GPU layers are not solved yet, so --n-gpu-layers and
+                      --ctx-size are omitted from this preview. Load the Model
+                      or Edit Context Length to solve GPU layers.
+                    </span>
                   </div>
+                )}
+                <div
+                  className={`epm-launch-args${condensed ? ' epm-launch-args--condensed' : ''}`}
+                >
+                  {launchArgs ? (
+                    <>
+                      <span className="epm-launch-args__binary">
+                        llama-server
+                      </span>
+                      {groupLaunchArgs(launchArgs).map((line) => (
+                        <div
+                          key={line.lineKey}
+                          className="epm-launch-args__line"
+                        >
+                          {line.tokens.map((token) => (
+                            <span key={token.text} className={token.cls}>
+                              {token.text}
+                            </span>
+                          ))}
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <span className="epm-launch-args__empty">
+                      {emptyMessage}
+                    </span>
+                  )}
                 </div>
-                <ChevronRight size={16} className="epm-section-card__chevron" />
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Manual mode: editable launch command reusing existing preview textarea */}
+              <div className="epm-section" style={{ marginTop: '20px' }}>
+                <InfoTooltip
+                  content={MANUAL_LAUNCH_TOOLTIP}
+                  side="right"
+                  hideIcon
+                  title="Launch Command"
+                >
+                  <div className="epm-section__label">Launch Command</div>
+                </InfoTooltip>
+                <div className="epm-launch-args__desc">
+                  Replaces the auto-generated command above. Paste the full
+                  command or just arguments. You must include --host / --port
+                  yourself. Invalid commands will fail to start – allowed per
+                  spec.
+                </div>
+                <textarea
+                  className="epm-textarea epm-textarea--editor epm-launch-args--editable"
+                  value={editCustomLaunchCommand}
+                  onChange={(e) => setEditCustomLaunchCommand(e.target.value)}
+                  placeholder='llama-server --model "/path/to/model.gguf" --ctx-size 8192 --host 127.0.0.1 --port 9931 --verbose'
+                  style={{
+                    minHeight: '140px',
+                    fontFamily: 'Cascadia Code, JetBrains Mono, monospace',
+                    fontSize: '13px',
+                  }}
+                />
+              </div>
+
+              <div className="epm-section" style={{ marginTop: '20px' }}>
+                <div className="epm-section__label">
+                  Advanced Options (ignored in manual)
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                    marginTop: '10px',
+                    opacity: 0.6,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="epm-section-card"
+                    onClick={() => onNavigate('cors-settings')}
+                  >
+                    <div className="epm-section-card__icon">
+                      <Shield size={18} />
+                    </div>
+                    <div className="epm-section-card__body">
+                      <div className="epm-section-card__title">CORS</div>
+                      <div className="epm-section-card__preview">
+                        Ignored when manual is enabled
+                      </div>
+                    </div>
+                    <ChevronRight
+                      size={16}
+                      className="epm-section-card__chevron"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className="epm-section-card"
+                    onClick={() => onNavigate('custom-flags')}
+                  >
+                    <div className="epm-section-card__icon">
+                      <Flag size={18} />
+                    </div>
+                    <div className="epm-section-card__body">
+                      <div className="epm-section-card__title">
+                        Custom Flags
+                      </div>
+                      <div className="epm-section-card__preview">
+                        Ignored when manual is enabled
+                      </div>
+                    </div>
+                    <ChevronRight
+                      size={16}
+                      className="epm-section-card__chevron"
+                    />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </>
       )}
     </>
@@ -6356,6 +6512,8 @@ export default function EditProfileModal({
   defaultCorsMethods,
   defaultCorsHeaders,
   defaultCorsCredentials,
+  speechPresets,
+  globalSpeechPresetName,
 }: EditProfileModalProps) {
   const [currentPage, setCurrentPage] = useState('main');
   const [navDirection, setNavDirection] = useState<'forward' | 'backward'>(
@@ -6957,8 +7115,10 @@ export default function EditProfileModal({
         specType: editSpecType,
         // Kept whenever a selected type can use a draft file, so switching from
         // draft-simple to draft-eagle3 does not quietly delete the pick.
-        draftModelAuthor: (keepsDraftModel && editDraftModelAuthor) || undefined,
-        draftModelFolder: (keepsDraftModel && editDraftModelFolder) || undefined,
+        draftModelAuthor:
+          (keepsDraftModel && editDraftModelAuthor) || undefined,
+        draftModelFolder:
+          (keepsDraftModel && editDraftModelFolder) || undefined,
         draftModelFilename:
           (keepsDraftModel && editDraftModelFilename) || undefined,
         specDraftNMax: parseFloat(editSpecDraftNMax),
@@ -7094,6 +7254,11 @@ export default function EditProfileModal({
   );
   const [editVideoUnlimitedMaxFrames, setEditVideoUnlimitedMaxFrames] =
     useState<boolean>(profile?.videoSettings?.unlimitedMaxFrames ?? false);
+  // '' = use the global voice preset. Profiles store an id only when they
+  // deliberately override it, so an exported profile stays portable.
+  const [editSpeechPresetId, setEditSpeechPresetId] = useState<string>(
+    profile?.speechPresetId ?? '',
+  );
 
   const profileSnapshotRef = useRef(profile ? JSON.stringify(profile) : null);
 
@@ -7860,6 +8025,7 @@ export default function EditProfileModal({
       tensorSplit: editTensorSplit ?? null,
       tensorOverrides: editTensorOverrides ?? null,
       videoSettings: buildVideoSettings(),
+      speechPresetId: editSpeechPresetId || undefined,
       specType: editSpecType.length > 0 ? editSpecType : undefined,
       draftModelAuthor: (keepsDraftModel && editDraftModelAuthor) || undefined,
       draftModelFolder: (keepsDraftModel && editDraftModelFolder) || undefined,
@@ -8127,6 +8293,13 @@ export default function EditProfileModal({
       : crumb,
   );
 
+  const speechPresetLabel = editSpeechPresetId
+    ? (speechPresets.find((preset) => preset.id === editSpeechPresetId)?.name ??
+      'Missing preset — uses global')
+    : globalSpeechPresetName
+      ? `Global — ${globalSpeechPresetName}`
+      : 'Global — off';
+
   const renderPage = () => {
     if (isSearching) {
       return (
@@ -8162,6 +8335,7 @@ export default function EditProfileModal({
             editParallel={editParallel}
             editCsEnabled={editCsEnabled}
             editCsTokensRemaining={editCsTokensRemaining}
+            speechPresetLabel={speechPresetLabel}
           />
         );
       case 'system-prompt':
@@ -8284,6 +8458,15 @@ export default function EditProfileModal({
             }
             editCsMidChatEnabled={editCsMidChatEnabled}
             setEditCsMidChatEnabled={setEditCsMidChatEnabled}
+          />
+        );
+      case 'voice-input':
+        return (
+          <VoiceInputPage
+            presets={speechPresets}
+            globalPresetName={globalSpeechPresetName}
+            value={editSpeechPresetId}
+            onChange={setEditSpeechPresetId}
           />
         );
       case 'server-settings':

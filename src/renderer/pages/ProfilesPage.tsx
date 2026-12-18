@@ -50,6 +50,10 @@ import SearchBar from '../components/SearchBar';
 import EditProfileModal from '../components/EditProfileModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { resolveProfileIcon } from '../utils/profileIcon';
+import {
+  activeSpeechPreset,
+  type SpeechPreset,
+} from '../../shared/speechTypes';
 import '../styles/ProfilesPage.css';
 
 interface EditSectionProps {
@@ -181,6 +185,11 @@ export default function ProfilesPage() {
   const [defaultCorsMethods, setDefaultCorsMethods] = useState('');
   const [defaultCorsHeaders, setDefaultCorsHeaders] = useState('');
   const [defaultCorsCredentials, setDefaultCorsCredentials] = useState(true);
+  // Voice-input presets, for the per-profile override page.
+  const [speechPresets, setSpeechPresets] = useState<SpeechPreset[]>([]);
+  const [globalSpeechPresetName, setGlobalSpeechPresetName] = useState<
+    string | null
+  >(null);
 
   // ── Load profiles, settings, and local models on mount ──
   useEffect(() => {
@@ -224,11 +233,15 @@ export default function ProfilesPage() {
         if (s.corsHeaders !== undefined) setDefaultCorsHeaders(s.corsHeaders);
         if (s.corsCredentials !== undefined)
           setDefaultCorsCredentials(s.corsCredentials);
+        setSpeechPresets(s.speech?.presets ?? []);
+        setGlobalSpeechPresetName(activeSpeechPreset(s.speech)?.name ?? null);
       } catch {
         // Silently fail
       }
     };
     loadSettings();
+    window.addEventListener('settings-changed', loadSettings);
+    return () => window.removeEventListener('settings-changed', loadSettings);
   }, []);
 
   // ── Persist to localStorage and notify ChatPage ──
@@ -1100,6 +1113,8 @@ export default function ProfilesPage() {
           defaultCorsMethods={defaultCorsMethods}
           defaultCorsHeaders={defaultCorsHeaders}
           defaultCorsCredentials={defaultCorsCredentials}
+          speechPresets={speechPresets}
+          globalSpeechPresetName={globalSpeechPresetName}
         />
       )}
     </div>

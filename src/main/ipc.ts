@@ -29,6 +29,7 @@ import {
   resumePausedModelDownloads,
 } from '../renderer/utils/models';
 import * as chatService from './chat';
+import * as speechService from './speech';
 import * as sessionStore from './sessionStore';
 import * as usageService from './usage';
 import {
@@ -478,9 +479,8 @@ export function registerIpcHandlers(win: BrowserWindow): void {
   );
 
   ipcMain.handle('models:resume-paused-downloads', async () => {
-      return resumePausedModelDownloads();
-    },
-  );
+    return resumePausedModelDownloads();
+  });
 
   // ── Models: Local ──
   ipcMain.handle('models:list-local', () => {
@@ -791,9 +791,12 @@ export function registerIpcHandlers(win: BrowserWindow): void {
   // ── Secrets (encrypted at rest via safeStorage) ──
   // The renderer may write, delete, and probe secrets — no handler ever
   // returns a plaintext value. chat.ts reads keys directly in-process.
-  ipcMain.handle('secrets:set', (_event, scope: string, key: string, value: string) => {
-    return getSecretStore().set(scope, key, value);
-  });
+  ipcMain.handle(
+    'secrets:set',
+    (_event, scope: string, key: string, value: string) => {
+      return getSecretStore().set(scope, key, value);
+    },
+  );
 
   ipcMain.handle('secrets:delete', (_event, scope: string, key: string) => {
     getSecretStore().delete(scope, key);
@@ -982,6 +985,73 @@ export function registerIpcHandlers(win: BrowserWindow): void {
     if (!crashWin || crashWin.isDestroyed()) return;
     crashWin.webContents.send('chat:server-crashed', info);
   });
+
+  // ── Voice input ───────────────────────────────────────────────────────────
+  // The ASR server is its own llama-server, separate from the chat one: the
+  // chat server's model is whatever the profile negotiated, and the recogniser
+  // has to be able to come and go without taking the chat with it. It is up only
+  // while it is being used — see src/main/speech.ts, idle release.
+
+  speechService.setSpeechEventCallback((event) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win || win.isDestroyed()) return;
+    win.webContents.send('speech:event', event);
+  });
+
+  // A saved change to the speech block retires the process holding the old
+  // model, rather than leaving it running and unnamed.
+  speechService.watchSpeechSettings();
+
+  ipcMain.handle('speech:getStatus', () => speechService.getSpeechStatus());
+
+  // Fired when the microphone opens. The recogniser does not exist until this
+  // is called, and its job is to pay the process start and model load (about
+  // 4 s measured on Qwen3-ASR-1.7B) while the user is talking rather than in
+  // front of the transcript. The renderer never waits on the result to start
+  // capturing.
+  ipcMain.handle('speech:prepare', () => speechService.prepare());
+
+  // The counterpart: the microphone closed with nothing to transcribe, so the
+  // long hold that press took can go back to the ordinary idle countdown.
+  ipcMain.handle('speech:idle', () => speechService.signalIdle());
+
+  ipcMain.handle('speech:transcribe', async (_event, payload) =>
+    speechService.transcribe(payload),
+  );
+
+  ipcMain.handle('speech:cancel', (_event, jobId: string) =>
+    speechService.cancel(jobId),
+  );
+
+  ipcMain.handle('speech:unload', async () => {
+    await speechService.killServer('stopped from Settings');
+    return speechService.getSpeechStatus();
+  });
+
+  // The recogniser's own log, for the Settings card. A process the user never
+  // sees start and cannot reproduce by hand is otherwise undiagnosable.
+  ipcMain.handle('speech:getLog', () => speechService.getSpeechServerLog());
+
+  // Lines from the page, into the same log. "Did my audio ever leave the page?"
+  // is the first question a missing transcript raises, and the page's console is
+  // not open while the app is packaged. Fire-and-forget: a diagnostic channel
+  // must never be able to fail a take.
+  ipcMain.on('speech:log', (_event, message: unknown) =>
+    speechService.logFromRenderer(message),
+  );
+
+  // The Speech settings picker: every GGUF in the library, read header-only and
+  // classified for speech use. Kept apart from models:list-local so the model
+  // library's fast path stays a directory walk.
+  ipcMain.handle('speech:listModels', () => speechService.listLocalAsrModels());
+
+  ipcMain.handle('speech:contextBudget', () =>
+    speechService.speechContextBudget(),
+  );
+
+  // What GPU offload the recogniser would get with the settings as they are, read
+  // off the backend folder the launcher would actually use.
+  ipcMain.handle('speech:gpuDefault', () => speechService.speechGpuDefault());
 
   ipcMain.handle('chat:cumulativeTokenUsage', () => {
     return chatService.getCumulativeTokenUsage();
