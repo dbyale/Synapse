@@ -31,10 +31,18 @@ function LayoutInner() {
   }, [location.pathname, closeSources]);
 
   const s: Record<string, CSSProperties> = {
+    // The top bar spans the full window width (including over the sidebar);
+    // the sidebar and content share a row beneath it.
     wrapper: {
       display: 'flex',
+      flexDirection: 'column',
       height: '100vh',
       width: '100vw',
+    },
+    body: {
+      display: 'flex',
+      flex: 1,
+      minHeight: 0,
     },
     main: {
       display: 'flex',
@@ -57,28 +65,30 @@ function LayoutInner() {
 
   return (
     <div style={s.wrapper}>
-      <Sidebar />
-      <div style={s.main}>
-        <TopBar />
-        <div style={s.contentRow}>
-          <div style={s.content}>
-            <div
-              style={{
-                display: isChatRoute ? 'block' : 'none',
-                height: '100%',
-              }}
-            >
-              <ChatPage />
+      <TopBar />
+      <div style={s.body}>
+        <Sidebar />
+        <div style={s.main}>
+          <div style={s.contentRow}>
+            <div style={s.content}>
+              <div
+                style={{
+                  display: isChatRoute ? 'block' : 'none',
+                  height: '100%',
+                }}
+              >
+                <ChatPage />
+              </div>
+              <div style={{ display: isChatRoute ? 'none' : 'block' }}>
+                <Outlet />
+              </div>
             </div>
-            <div style={{ display: isChatRoute ? 'none' : 'block' }}>
-              <Outlet />
-            </div>
+            <SourcesSidebar
+              sources={sources}
+              onClose={closeSources}
+              isOpen={isOpen}
+            />
           </div>
-          <SourcesSidebar
-            sources={sources}
-            onClose={closeSources}
-            isOpen={isOpen}
-          />
         </div>
       </div>
     </div>

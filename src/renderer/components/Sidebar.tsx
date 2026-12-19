@@ -124,7 +124,7 @@ export default function Sidebar() {
       style={{
         width: currentWidth,
         minWidth: currentWidth,
-        height: '100vh',
+        height: '100%',
         background: 'var(--bg-primary)',
         display: 'flex',
         flexDirection: 'column',

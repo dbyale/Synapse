@@ -349,10 +349,17 @@ export default function Onboarding() {
   if (!open) return null;
 
   const showLoading = !hwReady && layers.length === 0;
+  // On Windows the frame is dropped, so this overlay must supply its own drag
+  // handle (the app top bar is behind it) and keep DownloadManager clear of the
+  // fixed caption buttons.
+  const frameless = window.electronAPI.isFrameless;
 
   return (
     <div className={`onb-root${closing ? ' onb-root--closing' : ''}`}>
-      <div className="onb-topbar-actions">
+      <div
+        className="onb-topbar-actions"
+        style={frameless ? { right: 18 + 138 } : undefined}
+      >
         <DownloadManager />
       </div>
 
@@ -367,6 +374,12 @@ export default function Onboarding() {
             {renderPage(layer)}
           </div>
         ))
+      )}
+
+      {frameless && (
+        // Empty top-left corner doubles as the window drag handle; DownloadManager
+        // (top-right) and the caption buttons sit above it and opt back out.
+        <div className="onb-drag-handle" aria-hidden="true" />
       )}
     </div>
   );

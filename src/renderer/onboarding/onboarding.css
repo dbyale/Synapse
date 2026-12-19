@@ -73,6 +73,19 @@
   z-index: 1200;
 }
 
+/* Frameless (Windows): the overlay covers the app's draggable top bar, so it
+   supplies its own handle in the empty top-left corner. Sits above the page
+   layers (z 2) but below DownloadManager (1200) and the caption buttons. */
+.onb-drag-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 320px;
+  height: 40px;
+  z-index: 2;
+  -webkit-app-region: drag;
+}
+
 /* ── Shared page / rise animation ── */
 
 .onb-page {

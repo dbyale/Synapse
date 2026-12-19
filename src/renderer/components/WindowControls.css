@@ -1,0 +1,45 @@
+/* Frameless-window caption buttons (Windows only). Fixed above every surface
+   so they stay reachable over the routed app and the onboarding overlay. The
+   bar itself is no-drag; the surrounding top bar is the drag region. */
+
+.wc-bar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  display: flex;
+  height: var(--topbar-height);
+  z-index: 1300;
+  -webkit-app-region: no-drag;
+}
+
+.wc-btn {
+  width: 46px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+  outline: none;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.wc-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wc-btn:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.wc-btn--close:hover,
+.wc-btn--close:focus-visible {
+  background: #e81123;
+  color: #ffffff;
+}

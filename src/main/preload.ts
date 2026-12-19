@@ -602,4 +602,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('speech:event', subscription);
     };
   },
+
+  // ── Custom window controls ──
+  // The frame is dropped only on Windows (see main.ts); the renderer gates the
+  // WindowControls bar and its drag strips on isFrameless so mac/linux layouts
+  // are untouched.
+  isFrameless: process.platform === 'win32',
+  windowControls: {
+    minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: (): Promise<void> =>
+      ipcRenderer.invoke('window:toggle-maximize'),
+    close: (): Promise<void> => ipcRenderer.invoke('window:close'),
+    isMaximized: (): Promise<boolean> =>
+      ipcRenderer.invoke('window:is-maximized'),
+  },
+  onMaximizeChanged: (callback: (maximized: boolean) => void) => {
+    const subscription = (_event: IpcRendererEvent, maximized: boolean) =>
+      callback(maximized);
+    ipcRenderer.on('window:maximize-changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('window:maximize-changed', subscription);
+    };
+  },
 });

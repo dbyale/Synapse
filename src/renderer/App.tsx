@@ -13,6 +13,7 @@ import {
 } from './utils/extensionData';
 import { subscribeMcpServers } from './utils/mcpServers';
 import Onboarding from './onboarding/Onboarding';
+import WindowControls from './components/WindowControls';
 
 export default function App() {
   useEffect(() => {
@@ -95,19 +96,22 @@ export default function App() {
   }, []);
 
   return (
-    <Router>
-      <Routes>
-        <Route path="/" element={<Layout />}>
-          <Route index element={<div />} />
-          <Route path="chat" element={<div />} />
-          <Route path="profiles" element={<ProfilesPage />} />
-          <Route path="models" element={<ModelsPage />} />
-          <Route path="workflows" element={<WorkflowsPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="extensions" element={<ExtensionsPage />} />
-        </Route>
-      </Routes>
-      <Onboarding />
-    </Router>
+    <>
+      <Router>
+        <Routes>
+          <Route path="/" element={<Layout />}>
+            <Route index element={<div />} />
+            <Route path="chat" element={<div />} />
+            <Route path="profiles" element={<ProfilesPage />} />
+            <Route path="models" element={<ModelsPage />} />
+            <Route path="workflows" element={<WorkflowsPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="extensions" element={<ExtensionsPage />} />
+          </Route>
+        </Routes>
+        <Onboarding />
+      </Router>
+      {window.electronAPI.isFrameless && <WindowControls />}
+    </>
   );
 }

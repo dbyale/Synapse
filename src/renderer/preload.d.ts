@@ -672,6 +672,19 @@ declare global {
       }>;
       onSpeechEvent: (callback: (event: SpeechEvent) => void) => () => void;
 
+      // ── Custom window controls ──
+      // isFrameless mirrors the main-process decision to drop the frame
+      // (Windows only). The renderer only mounts WindowControls and its drag
+      // strips when this is true.
+      isFrameless: boolean;
+      windowControls: {
+        minimize: () => Promise<void>;
+        toggleMaximize: () => Promise<void>;
+        close: () => Promise<void>;
+        isMaximized: () => Promise<boolean>;
+      };
+      onMaximizeChanged: (callback: (maximized: boolean) => void) => () => void;
+
       browseForFiles: (options: {
         title: string;
         filters?: { name: string; extensions: string[] }[];

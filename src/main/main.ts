@@ -80,6 +80,11 @@ const createWindow = async () => {
     width: 1408,
     height: 852,
     icon: getAssetPath('icon.png'),
+    // Windows draws its own caption buttons, which we cannot style. Drop the
+    // frame there and let the renderer's WindowControls component provide
+    // minimize/maximize/close on our themed top bar. macOS keeps its traffic
+    // lights; Linux keeps the WM-drawn frame.
+    ...(process.platform === 'win32' ? { frame: false } : {}),
     autoHideMenuBar: true,
     webPreferences: {
       preload: app.isPackaged
@@ -111,6 +116,33 @@ const createWindow = async () => {
   ipcMain.on('menu:edit-state', (_event, state: MenuEditState) => {
     menuBuilder.updateEditItemState(state);
   });
+
+  // ── Custom window controls (frameless Windows top bar) ──
+  // The renderer's WindowControls component drives these. maximize/restore is
+  // resolved in the main process since only it knows the current state; the
+  // 'maximize'/'unmaximize' events push that state back so the button icon
+  // stays correct even when the window is resized by snap or Win+arrow keys.
+  const toggleMaximize = () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+  };
+  const pushWindowState = () => {
+    if (!mainWindow) return;
+    mainWindow.webContents.send(
+      'window:maximize-changed',
+      mainWindow.isMaximized(),
+    );
+  };
+  ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+  ipcMain.handle('window:toggle-maximize', toggleMaximize);
+  ipcMain.handle('window:close', () => mainWindow?.close());
+  ipcMain.handle(
+    'window:is-maximized',
+    () => mainWindow?.isMaximized() ?? false,
+  );
+  mainWindow.on('maximize', pushWindowState);
+  mainWindow.on('unmaximize', pushWindowState);
 
   // Open urls in the user's browser
   mainWindow.webContents.setWindowOpenHandler((edata) => {
