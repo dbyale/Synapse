@@ -3733,6 +3733,11 @@ export async function sendMessage(
   let responseTokenCount = 0;
   let thinkingTokenCount = 0;
   let toolTokenCount = 0;
+  // Server-reported generation totals across all tool-loop rounds. Each round
+  // is a separate completion, so the message footer must show the sum of every
+  // round — not just the last one — to match the per-category breakdown.
+  let totalCompletionTokens = 0;
+  let totalPredictedMs = 0;
 
   const runCompletion = async (): Promise<SendMessageResponse> => {
     // Each tool-loop round is a new POST with a new completion id — reset so
@@ -3896,10 +3901,19 @@ export async function sendMessage(
                 data.usage.prompt_tokens ?? 0,
                 data.usage.completion_tokens ?? 0,
               );
+              // Sum generation stats across tool-loop rounds; the last
+              // round's stats are what finishSession attaches, so the
+              // accumulators make the footer cover every round (the
+              // tool-call round included), matching the breakdown below.
+              totalCompletionTokens += data.usage.completion_tokens ?? 0;
+              totalPredictedMs += data.timings?.predicted_ms || 0;
               stats = {
-                tokens: data.usage.completion_tokens,
-                timeMs: data.timings?.predicted_ms || 0,
-                tokensPerSecond: data.timings?.predicted_per_second || 0,
+                tokens: totalCompletionTokens,
+                timeMs: totalPredictedMs,
+                tokensPerSecond:
+                  totalPredictedMs > 0
+                    ? totalCompletionTokens / (totalPredictedMs / 1000)
+                    : 0,
                 responseTokens: responseTokenCount,
                 thinkingTokens: thinkingTokenCount,
                 toolTokens: toolTokenCount,
