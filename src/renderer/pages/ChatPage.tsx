@@ -440,6 +440,58 @@ const FAILED_MESSAGE_TOOLTIPS: Record<string, string> = {
 const FAILED_MESSAGE_FALLBACK_TOOLTIP =
   'Server could not receive the message — removed from conversation history';
 
+// ── Send flight (OpenCode-style message-send animation) ──────────────────────
+// A just-sent user bubble glides from the composer to its timeline slot while
+// fading in. Only transform + opacity are animated, so the flight runs fully
+// on the compositor: no layout, no paint, no rAF loop, no re-renders.
+// The easing is a precomputed linear() sampling of a critically-damped spring
+// (0.32 s settle, zero bounce), matching OpenCode's shipped send-flight
+// default. Motion is skipped entirely when the OS asks to reduce it.
+
+const SEND_FLIGHT_DURATION_MS = 320;
+const SEND_FLIGHT_FADE_MS = 190; // opacity lands at ~p 0.5, like OpenCode's ramp
+const SEND_FLIGHT_BEZIER_FALLBACK = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+const SEND_FLIGHT_EASING = (() => {
+  const durationS = SEND_FLIGHT_DURATION_MS / 1000;
+  const omega = (2 * Math.PI) / durationS;
+  const steps = 24;
+  const points: string[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = (i / steps) * durationS;
+    // Critically damped step response: p(t) = 1 - (1 + ωt)e^(−ωt)
+    const p = 1 - (1 + omega * t) * Math.exp(-omega * t);
+    // Note: plain 0–1 numbers, not percentages — Chromium's linear() easing
+    // parser only accepts numbers (verified on Electron 42 / Chromium 148).
+    points.push(Math.min(1, p).toFixed(4));
+  }
+  points[points.length - 1] = '1';
+  const spring = `linear(${points.join(', ')})`;
+  // One-time probe so a future engine that drops linear() can't crash a send.
+  try {
+    if (typeof KeyframeEffect !== 'function')
+      return SEND_FLIGHT_BEZIER_FALLBACK;
+    const probe = new KeyframeEffect(null, [{ opacity: 0 }, { opacity: 1 }], {
+      duration: 1,
+      easing: spring,
+    });
+    if (probe.getTiming().duration !== 1) return SEND_FLIGHT_BEZIER_FALLBACK;
+    return spring;
+  } catch {
+    return SEND_FLIGHT_BEZIER_FALLBACK;
+  }
+})();
+
+const prefersReducedMotion = (): boolean =>
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+/** A pending flight: where the composer was when the message was sent. */
+interface PendingSendFlight {
+  sessionId: string;
+  msgId: number;
+  from: DOMRect;
+}
+
 interface MessageViewProps {
   msg: Message;
   isLast: boolean;
@@ -661,6 +713,7 @@ function MessageViewInner({
   return (
     <div
       className={`chat-message chat-message--${msg.role}${isFailedUser ? ' chat-message--failed' : ''}${fillWidth ? ' chat-message--split' : ''}`}
+      data-message-id={msg.id}
     >
       {(() => {
         const text = msg.content[0]?.text || '';
@@ -1821,6 +1874,9 @@ export default function ChatPage() {
   });
   const sendingRef = useRef(false);
   const [sendingState, setSendingState] = useState(false);
+  // Send-flight bookkeeping (see SEND_FLIGHT_* above).
+  const pendingFlightRef = useRef<PendingSendFlight | null>(null);
+  const flightAnimsRef = useRef<Animation[]>([]);
   const unloadInProgress = useRef(false);
   const profilesRef = useRef<Profile[]>([]);
   const generationBaselineTokens = useRef<number | null>(null);
@@ -4364,6 +4420,63 @@ export default function ChatPage() {
     };
   }, []);
 
+  /**
+   * Glide the just-sent user bubble from the composer to its timeline slot.
+   * Called from the auto-scroll effect right after the list was pinned to the
+   * bottom, in the same pre-paint task, so the bubble never flashes at its
+   * final spot first. Two composited WAAPI animations (spring translate,
+   * linear fade-in); measurements happen exactly once per send.
+   */
+  const runSendFlight = useCallback((flight: PendingSendFlight) => {
+    if (flight.sessionId !== activeSessionIdRef.current) return;
+    if (prefersReducedMotion()) return;
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const bubble = container.querySelector<HTMLElement>(
+      `.chat-message--user[data-message-id="${flight.msgId}"] .chat-message__bubble`,
+    );
+    if (!bubble || typeof bubble.animate !== 'function') return;
+    const to = bubble.getBoundingClientRect();
+    const view = container.getBoundingClientRect();
+    // User scrolled away while the message was mounting: land instantly.
+    if (to.bottom <= view.top || to.top >= view.bottom) return;
+    // User messages are right-aligned: track the bubble's right edge against
+    // the composer's, and its top edge against the textarea's.
+    const dx = flight.from.right - to.right;
+    const dy = flight.from.top - to.top;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+
+    flightAnimsRef.current.forEach((anim) => anim.cancel());
+    const move = bubble.animate(
+      [
+        { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+        { transform: 'translate3d(0, 0, 0)' },
+      ],
+      {
+        duration: SEND_FLIGHT_DURATION_MS,
+        easing: SEND_FLIGHT_EASING,
+        fill: 'backwards',
+      },
+    );
+    const fade = bubble.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: SEND_FLIGHT_FADE_MS,
+      fill: 'backwards',
+    });
+    flightAnimsRef.current = [move, fade];
+    move.onfinish = () => {
+      if (flightAnimsRef.current[0] === move) flightAnimsRef.current = [];
+    };
+  }, []);
+
+  // Unmount: drop any in-flight animations (their elements go with the page).
+  useEffect(
+    () => () => {
+      flightAnimsRef.current.forEach((anim) => anim.cancel());
+      flightAnimsRef.current = [];
+    },
+    [],
+  );
+
   useEffect(() => {
     const container = messagesContainerRef.current;
     if (!container) return;
@@ -4378,7 +4491,14 @@ export default function ChatPage() {
         behavior: loading || processing ? 'auto' : 'smooth',
       });
     }
-  }, [messages, loading, processing]);
+
+    // Send flight: the bubble's final rect is exact here (the scroll above is
+    // synchronous while a send pins processing=true), so a single measure +
+    // animate is all this costs. Consumed once, never replayed.
+    const flight = pendingFlightRef.current;
+    pendingFlightRef.current = null;
+    if (flight && isAtBottom) runSendFlight(flight);
+  }, [messages, loading, processing, runSendFlight]);
 
   useEffect(() => {
     const container = messagesContainerRef.current;
@@ -5138,6 +5258,13 @@ export default function ChatPage() {
       counters[sessionId] = uid + 1;
       const segCounters = segmentCountersRef.current;
       segCounters[sessionId] = (segCounters[sessionId] ?? 0) + 1;
+
+      // Takeoff point for the send flight: the composer as it is right now,
+      // before React commits the new row. Consumed by the auto-scroll effect.
+      const composerEl = inputRef.current;
+      pendingFlightRef.current = composerEl
+        ? { sessionId, msgId: uid, from: composerEl.getBoundingClientRect() }
+        : null;
 
       const userMessage: Message = {
         id: uid,
