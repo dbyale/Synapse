@@ -678,6 +678,33 @@ export function registerIpcHandlers(win: BrowserWindow): void {
     },
   );
 
+  ipcMain.handle(
+    'chat:editMessage',
+    async (
+      _event,
+      sessionId: string,
+      messageId: number,
+      text: string,
+      thinkingTokens?: number,
+    ) => {
+      try {
+        return await chatService.editMessage(
+          sessionId,
+          messageId,
+          text,
+          thinkingTokens,
+        );
+      } catch (err: any) {
+        console.error('[chat:editMessage]', err);
+        return { success: false, error: err?.message ?? 'Unknown error' };
+      }
+    },
+  );
+
+  ipcMain.handle('chat:undoEditMessage', (_event, sessionId: string) => {
+    return chatService.undoEditMessage(sessionId);
+  });
+
   ipcMain.handle('chat:respond-input', async (_event, sessionId, response) => {
     return { success: chatService.resolveUserInput(sessionId, response) };
   });

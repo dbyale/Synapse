@@ -534,6 +534,16 @@ declare global {
         sessionId: string,
         messageId: number,
       ) => Promise<{ success: boolean }>;
+      chatEditMessage: (
+        sessionId: string,
+        messageId: number,
+        text: string,
+        thinkingTokens?: number,
+      ) => Promise<{ success: boolean; error?: string }>;
+      chatUndoEditMessage: (sessionId: string) => Promise<{
+        success: boolean;
+        error?: string;
+      }>;
       chatRespondInput: (
         sessionId: string,
         response: {

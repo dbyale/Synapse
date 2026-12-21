@@ -202,4 +202,8 @@ export interface SessionView {
   streamingTool: { name: string; text: string } | null;
   progress: number;
   pendingInput: UserInputRequest | null;
+  /** True while an edit snapshot can be restored with chat:undoEdit. */
+  canUndoEdit: boolean;
+  /** Display id of the most recently edited user message (Undo anchor). */
+  editedMessageId: number | null;
 }

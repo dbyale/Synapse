@@ -212,6 +212,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('chat:deleteSession', sessionId),
   chatDeleteMessage: (sessionId: string, messageId: number) =>
     ipcRenderer.invoke('chat:deleteMessage', sessionId, messageId),
+  chatEditMessage: (
+    sessionId: string,
+    messageId: number,
+    text: string,
+    thinkingTokens?: number,
+  ) =>
+    ipcRenderer.invoke(
+      'chat:editMessage',
+      sessionId,
+      messageId,
+      text,
+      thinkingTokens,
+    ),
+  chatUndoEditMessage: (sessionId: string) =>
+    ipcRenderer.invoke('chat:undoEditMessage', sessionId),
   chatRespondInput: (sessionId: string, response: any) =>
     ipcRenderer.invoke('chat:respond-input', sessionId, response),
   chatAbort: (sessionId?: string | null) =>

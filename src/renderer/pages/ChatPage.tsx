@@ -38,6 +38,7 @@ import {
   Copy,
   MessagesSquare,
   SquarePen,
+  Undo2,
   Cpu,
   Microchip,
   Database,
@@ -515,6 +516,12 @@ interface MessageViewProps {
   onImageClick: (url: string) => void;
   onRetry: (msg: Message) => void;
   onDelete: (msg: Message) => void;
+  /** User bubbles only: offer the inline editor (hover actions). */
+  canEdit: boolean;
+  /** True on the bubble that was last edited and still has an undo snapshot. */
+  showUndo: boolean;
+  onEdit: (msg: Message, newText: string) => void;
+  onUndoEdit: () => void;
 }
 
 function ContextCutoffMarker() {
@@ -667,6 +674,10 @@ function MessageViewInner({
   onImageClick,
   onRetry,
   onDelete,
+  canEdit,
+  showUndo,
+  onEdit,
+  onUndoEdit,
 }: MessageViewProps) {
   const ProfileIcon = resolveProfileIcon(profileIcon);
   const streamingDisplayText = useMemo(() => {
@@ -709,6 +720,35 @@ function MessageViewInner({
     msg.error ||
     FAILED_MESSAGE_TOOLTIPS[msg.errorCode] ||
     FAILED_MESSAGE_FALLBACK_TOOLTIP;
+
+  // Inline edit state (ChatGPT-style): editing replaces the message in place
+  // and re-runs the turn; the parent owns the actual submit. Split-splice
+  // fragments show a read-only view of one message, so never offer Edit on
+  // them; Undo (which restores whole messages, not fragments) still works.
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (editing) editInputRef.current?.focus();
+  }, [editing]);
+  const editable = canEdit && !fillWidth;
+  const hasNonImageAttachments = msg.content.some((seg) =>
+    (seg.mediaItems ?? []).some((item) => item.type !== 'image'),
+  );
+  const startEdit = () => {
+    setDraft(
+      msg.content.find((s) => s.type === 'normal')?.text ??
+        msg.content[0]?.text ??
+        '',
+    );
+    setEditing(true);
+  };
+  const submitEdit = () => {
+    const text = draft.trim();
+    if (!text) return;
+    setEditing(false);
+    onEdit(msg, text);
+  };
 
   return (
     <div
@@ -823,7 +863,52 @@ function MessageViewInner({
                 className="chat-message__bubble"
                 title={isFailedUser ? failedTooltip : undefined}
               >
-                {msg.role === 'assistant' ? (
+                {editing && msg.role === 'user' ? (
+                  <div className="chat-message__edit">
+                    <textarea
+                      className="chat-message__edit-input"
+                      value={draft}
+                      rows={Math.min(
+                        14,
+                        Math.max(3, draft.split('\n').length + 1),
+                      )}
+                      ref={editInputRef}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          submitEdit();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditing(false);
+                        }
+                      }}
+                    />
+                    {hasNonImageAttachments && (
+                      <p className="chat-message__edit-note">
+                        Attachments other than images cannot be re-sent with an
+                        edited message.
+                      </p>
+                    )}
+                    <div className="chat-message__edit-actions">
+                      <button
+                        type="button"
+                        className="chat-message__edit-btn chat-message__edit-btn--primary"
+                        onClick={submitEdit}
+                        disabled={!draft.trim()}
+                      >
+                        Save &amp; Send
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-message__edit-btn"
+                        onClick={() => setEditing(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : msg.role === 'assistant' ? (
                   <div className="chat-message__assistant-content">
                     {(() => {
                       const elements: ReactNode[] = [];
@@ -1247,7 +1332,19 @@ function MessageViewInner({
                   Not sent — removed from history
                 </span>
                 <span className="chat-message__failed-actions">
-                  {onRetry && (
+                  {editable && !editing && (
+                    <button
+                      type="button"
+                      className="chat-message__failed-btn"
+                      onClick={startEdit}
+                      title="Edit and resend this message"
+                      aria-label="Edit and resend this message"
+                    >
+                      <SquarePen size={12} />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                  {onRetry && !editing && (
                     <button
                       type="button"
                       className="chat-message__failed-btn"
@@ -1259,7 +1356,7 @@ function MessageViewInner({
                       <span>Retry</span>
                     </button>
                   )}
-                  {onDelete && (
+                  {onDelete && !editing && (
                     <button
                       type="button"
                       className="chat-message__failed-btn chat-message__failed-btn--delete"
@@ -1328,6 +1425,37 @@ function MessageViewInner({
                 <Copy size={12} />
               )}
               <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Hover actions under user bubbles: edit re-runs the turn from this
+          message (ChatGPT semantics); undo restores the pre-edit branch. */}
+      {msg.role === 'user' && !isFailedUser && (editable || showUndo) && (
+        <div className="chat-message__actions">
+          {editable && !editing && (
+            <button
+              type="button"
+              className="chat-message__action-btn"
+              onClick={startEdit}
+              title="Edit and resend this message"
+              aria-label="Edit and resend this message"
+            >
+              <SquarePen size={12} />
+              <span>Edit</span>
+            </button>
+          )}
+          {showUndo && !editing && (
+            <button
+              type="button"
+              className="chat-message__action-btn"
+              onClick={onUndoEdit}
+              title="Undo the edit and restore the previous conversation"
+              aria-label="Undo message edit"
+            >
+              <Undo2 size={12} />
+              <span>Undo edit</span>
             </button>
           )}
         </div>
@@ -1404,7 +1532,11 @@ function messageViewPropsEqual(prev: MessageViewProps, next: MessageViewProps) {
     prev.copiedMsgId !== next.copiedMsgId ||
     prev.isCollapsed !== next.isCollapsed ||
     prev.onRetry !== next.onRetry ||
-    prev.onDelete !== next.onDelete
+    prev.onDelete !== next.onDelete ||
+    prev.canEdit !== next.canEdit ||
+    prev.showUndo !== next.showUndo ||
+    prev.onEdit !== next.onEdit ||
+    prev.onUndoEdit !== next.onUndoEdit
   ) {
     return false;
   }
@@ -1830,6 +1962,12 @@ export default function ChatPage() {
     Record<string, { names: string[]; completed: number; total: number } | null>
   >({});
   const messageCountersRef = useRef<Record<string, number>>({});
+  // Undo-edit state for the active session: which message carries the Undo
+  // button, and whether a snapshot exists. Mirrored from the main view.
+  const [editUndo, setEditUndo] = useState<{
+    canUndo: boolean;
+    messageId: number | null;
+  }>({ canUndo: false, messageId: null });
   const segmentCountersRef = useRef<Record<string, number>>({});
   const syncThrottleRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {},
@@ -2471,6 +2609,10 @@ export default function ChatPage() {
         setMessages(view.session.messages);
         setStreamingTool(view.streamingTool);
         setProgressPercent(view.progress);
+        setEditUndo({
+          canUndo: !!view.canUndoEdit,
+          messageId: view.editedMessageId ?? null,
+        });
       }
     },
     [setSources],
@@ -3055,6 +3197,7 @@ export default function ChatPage() {
     collapsedBySessionRef.current = {};
     seenIdsRef.current = {};
     setMessages([]);
+    setEditUndo({ canUndo: false, messageId: null });
     setCollapsedIds(new Set());
     clearAllSources();
     setStreamingTool(null);
@@ -3235,6 +3378,7 @@ export default function ChatPage() {
         setUsedTokens(0);
         setMaxTokens(null);
         setMessages([]);
+        setEditUndo({ canUndo: false, messageId: null });
         setCollapsedIds(new Set());
         clearAllSources();
         setStreamingTool(null);
@@ -5484,6 +5628,10 @@ export default function ChatPage() {
         0,
       );
       setMessages(restored);
+      setEditUndo({
+        canUndo: !!view.canUndoEdit,
+        messageId: view.editedMessageId ?? null,
+      });
       // Sync streaming tool – prefer typewriter ref if we have pending queue (faster than main's batched view)
       if (toolTypewriterQueuesRef.current[sessionId]?.length) {
         // Keep existing ref and ensure timer continues; also ensure pretty flush scheduled
@@ -5531,6 +5679,7 @@ export default function ChatPage() {
     setActiveSessionId(null);
     setMessages([]);
     setCollapsedIds(new Set());
+    setEditUndo({ canUndo: false, messageId: null });
     clearAllSources();
     setStreamingTool(null);
     setProgressPercent(0);
@@ -5558,6 +5707,7 @@ export default function ChatPage() {
         setActiveSessionId(null);
         setMessages([]);
         setCollapsedIds(new Set());
+        setEditUndo({ canUndo: false, messageId: null });
       }
     },
     [removeSessionSources, clearTypewriterSession, clearLivePhase],
@@ -5661,6 +5811,64 @@ export default function ChatPage() {
     },
     [loading, modelLoading, selectedProfileId, showErrorToast],
   );
+
+  // Edit a user message (ChatGPT semantics): main truncates the transcript
+  // and the LLM context at that turn, snapshots it for undo, and resends the
+  // edited text so the answer regenerates from the edited point.
+  const canEditUserMessages =
+    isServerOnline && systemPhase === 'ready' && !loading && !modelLoading;
+
+  const handleEditMessage = useCallback(
+    async (msg: Message, newText: string) => {
+      const sid = activeSessionIdRef.current;
+      if (!sid || loading || sendingRef.current || modelLoading) return;
+      setLoadingSessions((prev) => ({ ...prev, [sid]: true }));
+      setProcessingSessions((prev) => ({ ...prev, [sid]: true }));
+      let res: { success: boolean; error?: string } | null = null;
+      try {
+        res = await window.electronAPI.chatEditMessage(
+          sid,
+          msg.id,
+          newText,
+          readThinkingTokens(selectedProfileId),
+        );
+      } catch {
+        res = null;
+      }
+      if (!res?.success) {
+        // Guards rejected the edit (idle/session state) — no stream events
+        // will clear the loading flags, so do it here and keep the transcript.
+        setLoadingSessions((prev) => ({ ...prev, [sid]: false }));
+        setProcessingSessions((prev) => ({ ...prev, [sid]: false }));
+        showErrorToast(res?.error ?? 'Failed to edit message');
+      }
+      syncSessionFromMain(sid).catch(() => {});
+    },
+    [
+      loading,
+      modelLoading,
+      selectedProfileId,
+      showErrorToast,
+      syncSessionFromMain,
+    ],
+  );
+
+  // Undo restores the pre-edit snapshot: the original message plus its whole
+  // continuation and LLM history, with no regeneration.
+  const handleUndoEdit = useCallback(async () => {
+    const sid = activeSessionIdRef.current;
+    if (!sid || loading) return;
+    let res: { success: boolean; error?: string } | null = null;
+    try {
+      res = await window.electronAPI.chatUndoEditMessage(sid);
+    } catch {
+      res = null;
+    }
+    if (!res?.success) {
+      showErrorToast(res?.error ?? 'Nothing to undo');
+    }
+    syncSessionFromMain(sid).catch(() => {});
+  }, [loading, showErrorToast, syncSessionFromMain]);
 
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed((v) => !v);
@@ -6044,6 +6252,11 @@ export default function ChatPage() {
 
             {messages.map((msg) => {
               const split = splitSplicedMessage(msg);
+              const msgCanEdit = msg.role === 'user' && canEditUserMessages;
+              const msgShowUndo =
+                msg.role === 'user' &&
+                editUndo.canUndo &&
+                editUndo.messageId === msg.id;
               if (split) {
                 return (
                   <Fragment key={msg.id}>
@@ -6068,6 +6281,10 @@ export default function ChatPage() {
                       onImageClick={setImageViewerUrl}
                       onRetry={handleRetryFailedMessage}
                       onDelete={handleDeleteFailedMessage}
+                      canEdit={msgCanEdit}
+                      showUndo={msgShowUndo}
+                      onEdit={handleEditMessage}
+                      onUndoEdit={handleUndoEdit}
                     />
                     <ContextCutoffMarker />
                     <MessageView
@@ -6091,6 +6308,10 @@ export default function ChatPage() {
                       onImageClick={setImageViewerUrl}
                       onRetry={handleRetryFailedMessage}
                       onDelete={handleDeleteFailedMessage}
+                      canEdit={msgCanEdit}
+                      showUndo={msgShowUndo}
+                      onEdit={handleEditMessage}
+                      onUndoEdit={handleUndoEdit}
                     />
                     {msg.contextCutoff && <ContextCutoffMarker />}
                   </Fragment>
@@ -6118,6 +6339,10 @@ export default function ChatPage() {
                     onImageClick={setImageViewerUrl}
                     onRetry={handleRetryFailedMessage}
                     onDelete={handleDeleteFailedMessage}
+                    canEdit={msgCanEdit}
+                    showUndo={msgShowUndo}
+                    onEdit={handleEditMessage}
+                    onUndoEdit={handleUndoEdit}
                   />
                   {msg.contextCutoff && <ContextCutoffMarker />}
                 </Fragment>

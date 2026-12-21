@@ -505,6 +505,108 @@
   color: #ef4444;
 }
 
+/* Hover actions under user bubbles: edit re-runs the turn from that
+   message; undo edit restores the pre-edit branch. */
+.chat-message__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 0 2px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.chat-message--user:hover .chat-message__actions,
+.chat-message--user:focus-within .chat-message__actions {
+  opacity: 1;
+}
+
+.chat-message__action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-family: inherit;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.chat-message__action-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+/* Inline editor replacing a user bubble while editing. */
+.chat-message__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.chat-message__edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px 10px;
+}
+
+.chat-message__edit-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chat-message__edit-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.chat-message__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.chat-message__edit-btn {
+  font-size: 12px;
+  font-family: inherit;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.chat-message__edit-btn:hover {
+  border-color: var(--accent);
+}
+
+.chat-message__edit-btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.chat-message__edit-btn--primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .chat-message__indicator-box {
   background: var(--bg-secondary);
   border: 1px solid var(--border);

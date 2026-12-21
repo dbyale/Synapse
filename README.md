@@ -8,6 +8,7 @@
 
 - **Local AI Model Execution**: Run AI models directly on your machine for privacy and low-latency responses
 - **Chat Interface**: Intuitive chat UI with support for tool calls and extended conversation contexts
+- **Edit Message & Undo**: Edit any sent message and the answer regenerates from that point — the discarded turn is fully removed from the model's context. Undo restores the pre-edit conversation, including the original message and its replies
 - **Model Management**: Browse, download, and manage AI models with automatic profile creation
 - **Profile System**: Create and customize chat profiles with different model configurations, system prompts, and temperature settings
 

@@ -43,6 +43,7 @@ import type {
   UserInputResponse,
 } from '../shared/chatTypes';
 import { mergeSources } from '../shared/chatTypes';
+import { rebuildAttachmentsFromDisplay, truncateForEdit } from './chatEdit';
 import {
   normalizeExternalServerUrl,
   externalServerSecretScope,
@@ -97,6 +98,15 @@ interface PendingToolInput {
   reject: (err: Error) => void;
 }
 
+interface EditSnapshot {
+  messages: Message[];
+  history: ChatHistoryMsg[];
+  sources: Source[];
+  editedMessageId: number;
+}
+
+const MAX_EDIT_UNDO = 10;
+
 interface SessionStream {
   sessionId: string;
   profileId: string;
@@ -132,6 +142,15 @@ interface SessionStream {
   activeCompletionId: string | null;
   /** Skip-thinking control request in flight (double-click guard). */
   skipThinkingPending: boolean;
+  /**
+   * Pre-edit snapshots, oldest first. Editing truncates the transcript and
+   * regenerates (ChatGPT semantics); Undo pops the last snapshot and restores
+   * the whole state — message, its continuation, and LLM history — without
+   * regenerating. In-memory only: undo lives for the app run, not forever.
+   */
+  undoSnapshots: EditSnapshot[];
+  /** Display id of the most recently edited message (Undo button anchor). */
+  lastEditedMessageId: number | null;
 }
 
 // --- State ---
@@ -548,6 +567,8 @@ function getSessionState(sessionId: string): SessionStream | null {
       rescueDone: false,
       activeCompletionId: null,
       skipThinkingPending: false,
+      undoSnapshots: [],
+      lastEditedMessageId: null,
     };
     sessions.set(sessionId, s);
   }
@@ -616,6 +637,8 @@ export function startSession(profileId: string, title: string): string {
     rescueDone: false,
     activeCompletionId: null,
     skipThinkingPending: false,
+    undoSnapshots: [],
+    lastEditedMessageId: null,
   };
   sessions.set(sessionId, state);
   persistSessionState(sessionId);
@@ -643,6 +666,8 @@ export function getSessionView(sessionId: string) {
     streamingTool: s.streamingTool,
     progress: s.promptProgress,
     pendingInput: s.pendingInput?.request ?? null,
+    canUndoEdit: s.undoSnapshots.length > 0,
+    editedMessageId: s.lastEditedMessageId,
   };
 }
 
@@ -3591,6 +3616,107 @@ export function deleteFailedMessage(
   persistSessionState(sessionId);
   emitSessionChanged(sessionId);
   return true;
+}
+
+// --- Edit message / undo edit ---
+// ChatGPT semantics: editing a user message replaces it in place, everything
+// after it is discarded from the transcript AND the LLM context, and the
+// response regenerates from the edited turn. The model only ever sees the
+// edited branch — superseded versions must not linger in context. Undo is
+// ChatGPT's version-arrow flip condensed into one step: the previous version
+// and its whole continuation come back instantly, no regeneration.
+
+export interface EditMessageResult {
+  success: boolean;
+  error?: string;
+}
+
+export async function editMessage(
+  sessionId: string,
+  messageId: number,
+  newText: string,
+  thinkingTokens?: number,
+): Promise<EditMessageResult> {
+  const s = getSessionState(sessionId);
+  if (!s) return { success: false, error: 'Session not found' };
+  if (s.status !== 'idle') {
+    return { success: false, error: 'Session is already generating' };
+  }
+  const text = (newText ?? '').trim();
+  if (!text) return { success: false, error: 'Edited message is empty' };
+  const target = s.messages.find((m) => m.id === messageId);
+  if (!target || target.role !== 'user') {
+    return { success: false, error: 'Message not found' };
+  }
+  const trunc = truncateForEdit(s.messages, s.history, messageId);
+  if (!trunc.ok) {
+    return { success: false, error: `Cannot edit message (${trunc.reason})` };
+  }
+  // Snapshot the untouched state first: Undo is only as good as the copy.
+  s.undoSnapshots = [
+    ...s.undoSnapshots,
+    {
+      messages: s.messages,
+      history: s.history,
+      sources: s.sources,
+      editedMessageId: messageId,
+    },
+  ];
+  if (s.undoSnapshots.length > MAX_EDIT_UNDO) {
+    s.undoSnapshots = s.undoSnapshots.slice(-MAX_EDIT_UNDO);
+  }
+  s.messages = trunc.messages;
+  s.history = trunc.history;
+  // sendMessage assigns id = messageCounter to the user turn it pushes, so
+  // that is the bubble the Undo button should anchor to after regeneration.
+  s.lastEditedMessageId = s.messageCounter;
+  persistSessionState(sessionId);
+  emitSessionChanged(sessionId);
+  // The LLM context just shrank; re-anchor token accounting to the new
+  // history before the resend re-anchors it optimistically.
+  // eslint-disable-next-line no-use-before-define
+  await refreshUsageFromHistory(sessionId);
+  const att = rebuildAttachmentsFromDisplay(target);
+  try {
+    // eslint-disable-next-line no-use-before-define
+    await sendMessage(
+      sessionId,
+      text,
+      att.contentParts.length > 0 ? att.contentParts : undefined,
+      att.displayItems.length > 0 ? att.displayItems : undefined,
+      thinkingTokens,
+    );
+    return { success: true };
+  } catch (err: any) {
+    // sendMessage already failed the session (failed-turn rollback for
+    // pre-accept errors); the Undo snapshot still restores the old branch.
+    return { success: false, error: err?.message ?? 'Unknown error' };
+  }
+}
+
+export function undoEditMessage(sessionId: string): EditMessageResult {
+  const s = sessions.get(sessionId);
+  if (!s) return { success: false, error: 'Session not found' };
+  if (s.status !== 'idle') {
+    return { success: false, error: 'Session is generating' };
+  }
+  const snap = s.undoSnapshots[s.undoSnapshots.length - 1];
+  if (!snap) return { success: false, error: 'Nothing to undo' };
+  s.undoSnapshots = s.undoSnapshots.slice(0, -1);
+  s.messages = snap.messages;
+  s.history = snap.history;
+  s.sources = snap.sources;
+  s.failed = false;
+  s.lastEditedMessageId =
+    s.undoSnapshots.length > 0
+      ? s.undoSnapshots[s.undoSnapshots.length - 1].editedMessageId
+      : null;
+  persistSessionState(sessionId);
+  // Fire-and-forget: the restored history is the truth for the memory bar.
+  // eslint-disable-next-line no-use-before-define
+  refreshUsageFromHistory(sessionId).catch(() => {});
+  emitSessionChanged(sessionId);
+  return { success: true };
 }
 
 // --- Streaming engine ---
