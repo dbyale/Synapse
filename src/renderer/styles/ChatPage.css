@@ -1790,6 +1790,22 @@
   border-color: var(--accent);
 }
 
+/* Source whose link was unusable (e.g. a cloaked search redirect): still
+   listed for its title, but not clickable. */
+.sources-sidebar__item--unavailable {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.sources-sidebar__item--unavailable:hover {
+  background: transparent;
+  border-color: var(--border);
+}
+
+.sources-sidebar__item-url--unavailable {
+  font-style: italic;
+}
+
 .sources-sidebar__item-icon {
   width: 24px;
   height: 24px;

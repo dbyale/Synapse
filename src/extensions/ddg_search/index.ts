@@ -4,6 +4,12 @@ import type {
   SettingsBag,
 } from '../types';
 import { runPython, ensurePackage } from '../../main/functions/pythonRunner';
+import { normalizeResultUrl, sanitizeResultUrls } from './urlSanitize';
+import {
+  DEFAULT_BACKEND_LIST,
+  backendEntries,
+  resolveBackend,
+} from './backends';
 import manifest from './manifest.json';
 
 export interface DDGSSettings {
@@ -11,7 +17,7 @@ export interface DDGSSettings {
   defaultSafesearch: string;
   defaultTimelimit: string;
   defaultMaxResults: number;
-  defaultBackend: string;
+  defaultBackend: string[];
   proxy: string;
   timeout: number;
   verify: boolean;
@@ -34,7 +40,7 @@ export const DDGS_DEFAULTS: DDGSSettings = {
   defaultSafesearch: 'moderate',
   defaultTimelimit: '',
   defaultMaxResults: 10,
-  defaultBackend: 'auto',
+  defaultBackend: DEFAULT_BACKEND_LIST,
   proxy: '',
   timeout: 10,
   verify: true,
@@ -86,6 +92,9 @@ export function normalizeSettings(raw: SettingsBag): SettingsBag {
     ...raw,
     blockedDomains: normalizeDomain(raw.blockedDomains),
     allowedDomains: normalizeDomain(raw.allowedDomains),
+    // Backend entries are stored lower-cased and de-duped; an emptied list
+    // falls back to the default (auto without Brave).
+    defaultBackend: backendEntries(raw.defaultBackend),
   };
 }
 
@@ -305,10 +314,11 @@ async function runSearch(
     const parsed = JSON.parse(result.stdout) as SearchResult;
     if (parsed.success && Array.isArray(parsed.results)) {
       const filtered = filterResultsByDomain(parsed.results, settings);
+      const sanitized = sanitizeResultUrls(filtered);
       return {
         ...parsed,
-        results: filtered,
-        total: filtered.length,
+        results: sanitized,
+        total: sanitized.length,
       };
     }
     return parsed;
@@ -371,12 +381,16 @@ function buildSourcesFromResults(
   return results
     .map((item) => {
       const record = item as Record<string, unknown>;
-      const url = record.href || record.url || record.image;
+      const candidate = record.href || record.url || record.image;
+      // An unusable link (e.g. a Brave /go/v1 token) keeps the source with an
+      // empty URL: the title still describes content the model was given, and
+      // the UI renders the empty URL as "link unavailable".
+      const url = normalizeResultUrl(candidate) ?? '';
       const title =
         record.title || record.content || record.name || url || 'Untitled';
-      return { title: String(title), url: url ? String(url) : '' };
+      return { title: String(title), url };
     })
-    .filter((s) => s.url.length > 0);
+    .filter((s) => s.title.length > 0);
 }
 
 function searchResultWithSources(raw: SearchResult): {
@@ -407,7 +421,8 @@ export const tools: Record<string, ExtensionToolDef> = {
         '  max_results (optional, default from settings) — how many results to return (max 50)\n' +
         '  region (optional) — region code, e.g. "us-en", "uk-en", "ru-ru", "de-de" (default from settings)\n' +
         '  safesearch (optional) — "on", "moderate", or "off" (default from settings)\n' +
-        '  timelimit (optional) — "d" (past day), "w" (past week), "m" (past month), "y" (past year) (default from settings)',
+        '  timelimit (optional) — "d" (past day), "w" (past week), "m" (past month), "y" (past year) (default from settings)\n' +
+        'Some results may have no URL and instead a "link_unavailable" marker — cite those by title only and never invent a link.',
       icon: 'Search',
       tags: ['sources', 'web_search'],
     },
@@ -456,7 +471,7 @@ export const tools: Record<string, ExtensionToolDef> = {
         ),
         region: `'${escapePyString(params.region ?? s.defaultRegion)}'`,
         safesearch: `'${escapePyString(params.safesearch ?? s.defaultSafesearch)}'`,
-        backend: `'${escapePyString(s.defaultBackend || 'auto')}'`,
+        backend: `'${escapePyString(resolveBackend(s.defaultBackend))}'`,
       };
       const effectiveTimelimit = params.timelimit ?? s.defaultTimelimit;
       if (effectiveTimelimit)
@@ -478,7 +493,8 @@ export const tools: Record<string, ExtensionToolDef> = {
         '  max_results (optional) — how many results to return (max 50) (default from settings)\n' +
         '  region (optional) — region code, e.g. "us-en", "uk-en", "ru-ru" (default from settings)\n' +
         '  safesearch (optional) — "on", "moderate", or "off" (default from settings)\n' +
-        '  timelimit (optional) — "d" (past day), "w" (past week), "m" (past month) (default from settings)',
+        '  timelimit (optional) — "d" (past day), "w" (past week), "m" (past month) (default from settings)\n' +
+        'Some results may have no URL and instead a "link_unavailable" marker — cite those by title only and never invent a link.',
       icon: 'Newspaper',
       tags: ['sources', 'web_search'],
     },
@@ -526,7 +542,7 @@ export const tools: Record<string, ExtensionToolDef> = {
         ),
         region: `'${escapePyString(params.region ?? s.defaultRegion)}'`,
         safesearch: `'${escapePyString(params.safesearch ?? s.defaultSafesearch)}'`,
-        backend: `'${escapePyString(s.defaultBackend || 'auto')}'`,
+        backend: `'${escapePyString(resolveBackend(s.defaultBackend))}'`,
       };
       const effectiveTimelimit = params.timelimit ?? s.defaultTimelimit;
       if (effectiveTimelimit)
@@ -622,7 +638,7 @@ export const tools: Record<string, ExtensionToolDef> = {
         ),
         region: `'${escapePyString(params.region ?? s.defaultRegion)}'`,
         safesearch: `'${escapePyString(params.safesearch ?? s.defaultSafesearch)}'`,
-        backend: `'${escapePyString(s.defaultBackend || 'auto')}'`,
+        backend: `'${escapePyString(resolveBackend(s.defaultBackend))}'`,
       };
       const effSize = params.size ?? s.imageSize;
       if (effSize) keywordArgs.size = `'${escapePyString(effSize)}'`;
@@ -731,7 +747,7 @@ export const tools: Record<string, ExtensionToolDef> = {
         ),
         region: `'${escapePyString(params.region ?? s.defaultRegion)}'`,
         safesearch: `'${escapePyString(params.safesearch ?? s.defaultSafesearch)}'`,
-        backend: `'${escapePyString(s.defaultBackend || 'auto')}'`,
+        backend: `'${escapePyString(resolveBackend(s.defaultBackend))}'`,
       };
       const effDuration = params.duration ?? s.videoDuration;
       if (effDuration)
@@ -789,7 +805,7 @@ export const tools: Record<string, ExtensionToolDef> = {
         max_results: String(
           Math.min(params.max_results ?? s.defaultMaxResults, 50),
         ),
-        backend: `'${escapePyString(s.defaultBackend || 'auto')}'`,
+        backend: `'${escapePyString(resolveBackend(s.defaultBackend))}'`,
       };
       return searchResultWithSources(await runSearch('books', keywordArgs, s));
     },

@@ -59,7 +59,7 @@ function displayValue(field: SettingField, value: SettingValue): string {
   }
   if (field.kind === 'toggle') return value ? 'On' : 'Off';
   if (field.kind === 'select') return optionLabel(field, value);
-  if (field.kind === 'stringList') {
+  if (field.kind === 'stringList' || field.kind === 'multiSelect') {
     const list = Array.isArray(value) ? value : [];
     return list.length > 0 ? list.join(', ') : '(none)';
   }
@@ -225,6 +225,51 @@ function selectOptions(field: SettingField): SelectOption[] {
     const label = typeof option === 'string' ? option : option.label;
     return { value, label: label === '' ? '(none)' : label };
   });
+}
+
+/** multiSelect: checkbox rows for the manifest's fixed option list. */
+function MultiSelectControl({
+  field,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  field: SettingField;
+  value: SettingValue;
+  onChange: (v: string[]) => void;
+  disabled?: boolean;
+}) {
+  const selected = Array.isArray(value) ? value : [];
+  return (
+    <div className="esf-multi">
+      {selectOptions(field).map((option) => {
+        const checked = selected.includes(option.value);
+        const inputId = `esf-multi-${field.key}-${option.value}`;
+        return (
+          <label
+            key={option.value}
+            className="esf-multi-option"
+            htmlFor={inputId}
+          >
+            <input
+              id={inputId}
+              type="checkbox"
+              checked={checked}
+              disabled={disabled}
+              onChange={() =>
+                onChange(
+                  checked
+                    ? selected.filter((v) => v !== option.value)
+                    : [...selected, option.value],
+                )
+              }
+            />
+            <span className="esf-multi-label">{option.label}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
 }
 
 const PANEL_MAX_HEIGHT = 264;
@@ -562,6 +607,15 @@ function FieldControl({
     case 'stringList':
       return (
         <StringListControl
+          field={field}
+          value={value}
+          disabled={disabled}
+          onChange={(v) => onChange(v)}
+        />
+      );
+    case 'multiSelect':
+      return (
+        <MultiSelectControl
           field={field}
           value={value}
           disabled={disabled}

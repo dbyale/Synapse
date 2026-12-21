@@ -11,7 +11,9 @@ import { mergeSources } from '../../shared/chatTypes';
 
 interface SourcesContextValue {
   sources: Source[];
-  setActiveSession: (sessionId: string | null) => void;
+  /** Profile of the session whose sources are shown; resolves local paths. */
+  profileId: string | null;
+  setActiveSession: (sessionId: string | null, profileId?: string) => void;
   addSources: (sessionId: string, newSources: Source[]) => void;
   setSources: (sessionId: string, sources: Source[]) => void;
   removeSessionSources: (sessionId: string) => void;
@@ -29,11 +31,16 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
     Record<string, Source[]>
   >({});
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(false);
 
-  const setActiveSession = useCallback((sessionId: string | null) => {
-    setActiveSessionId(sessionId);
-  }, []);
+  const setActiveSession = useCallback(
+    (sessionId: string | null, profileId?: string) => {
+      setActiveSessionId(sessionId);
+      setActiveProfileId(profileId ?? null);
+    },
+    [],
+  );
 
   const addSources = useCallback((sessionId: string, newSources: Source[]) => {
     if (!sessionId || newSources.length === 0) return;
@@ -71,6 +78,7 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
       : [];
     return {
       sources,
+      profileId: activeProfileId,
       setActiveSession,
       addSources,
       setSources,
@@ -83,6 +91,7 @@ export function SourcesProvider({ children }: { children: ReactNode }) {
     };
   }, [
     activeSessionId,
+    activeProfileId,
     sourcesBySession,
     setActiveSession,
     addSources,

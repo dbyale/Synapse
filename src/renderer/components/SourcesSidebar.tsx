@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { FileText, Globe, X, Search } from 'lucide-react';
 import type { Source } from '../../shared/chatTypes';
 import { filterSources } from '../utils/sources';
+import { useSourcesContext } from '../context/SourcesContext';
 
 export type { Source };
 
@@ -36,22 +37,31 @@ function isWebUrl(url: string): boolean {
   return url.startsWith('http://') || url.startsWith('https://');
 }
 
-function handleOpen(source: Source) {
-  if (isWebUrl(source.url)) {
-    window.electronAPI.openExternal(source.url);
-  } else {
-    window.electronAPI.openPath(source.url);
-  }
-}
-
 function SourceItem({ source }: { source: Source }) {
+  // The active session's profile scopes how local-file sources are resolved
+  // (host directory, allowed directories) in the main process.
+  const { profileId } = useSourcesContext();
+  const unavailable = !source.url;
+
+  const handleOpen = () => {
+    if (!source.url) return;
+    if (isWebUrl(source.url)) {
+      window.electronAPI.openExternal(source.url);
+    } else {
+      window.electronAPI.openPath(source.url, profileId ?? undefined);
+    }
+  };
+
   return (
     <button
       type="button"
       key={source.url}
-      className="sources-sidebar__item"
-      onClick={() => handleOpen(source)}
-      title={source.url}
+      className={`sources-sidebar__item${
+        unavailable ? ' sources-sidebar__item--unavailable' : ''
+      }`}
+      onClick={handleOpen}
+      disabled={unavailable}
+      title={source.url || 'Link unavailable'}
     >
       <div className="sources-sidebar__item-icon">
         {isWebUrl(source.url) ? (
@@ -62,7 +72,13 @@ function SourceItem({ source }: { source: Source }) {
       </div>
       <div className="sources-sidebar__item-content">
         <span className="sources-sidebar__item-title">{source.title}</span>
-        <span className="sources-sidebar__item-url">{source.url}</span>
+        <span
+          className={`sources-sidebar__item-url${
+            unavailable ? ' sources-sidebar__item-url--unavailable' : ''
+          }`}
+        >
+          {source.url || 'Link unavailable'}
+        </span>
       </div>
     </button>
   );

@@ -367,8 +367,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   openModelsFolder: () => ipcRenderer.invoke('open-models-folder'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
-  openPath: (filePath: string) =>
-    ipcRenderer.invoke('shell:openPath', filePath),
+  openPath: (filePath: string, profileId?: string) =>
+    ipcRenderer.invoke('shell:openPath', filePath, profileId),
 
   chatCumulativeTokenUsage: (): Promise<{
     totalInputTokens: number;

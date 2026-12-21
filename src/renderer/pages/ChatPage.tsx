@@ -2960,8 +2960,8 @@ export default function ChatPage() {
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
-    setActiveSession(activeSessionId);
-  }, [activeSessionId, setActiveSession]);
+    setActiveSession(activeSessionId, selectedProfileId || undefined);
+  }, [activeSessionId, selectedProfileId, setActiveSession]);
 
   // Reset double-click guard on session switch – prevents bleed to idle sessions
   useEffect(() => {

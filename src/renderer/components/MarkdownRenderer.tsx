@@ -195,6 +195,12 @@ function MarkdownRenderer({
   const rehypePlugins = allowHtml ? [rehypeRaw, rehypeKatex] : [rehypeKatex];
 
   const openExternal = useCallback((url: string) => {
+    // Scheme-less (relative) URLs have no meaning inside the app — e.g. a
+    // cloaked search redirect pasted into chat as [title](/go/v1/…). Ignore
+    // them; with a baseUrl, urlTransform has already resolved relatives.
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url) && !url.startsWith('//')) {
+      return;
+    }
     setPendingUrl(url);
   }, []);
 

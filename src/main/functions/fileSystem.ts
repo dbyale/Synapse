@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { existsSync } from 'fs';
+import { fileURLToPath } from 'url';
 import { minimatch } from 'minimatch';
 
 /**
@@ -70,6 +71,38 @@ export function validatePath(
     if (resolvedPath.startsWith(path.resolve(allowedDir))) return;
   }
   throw new Error(`Path '${filePath}' is not within allowed directories`);
+}
+
+/**
+ * Resolve a source entry (from a filesystem tool, or a file:// URL) into a
+ * real filesystem path, using the very same rules the filesystem tools use:
+ * the same sanitizing, the same host directory for relative paths, the same
+ * allowed-directories boundary. Returns null for anything that cannot be a
+ * local file — empty values, malformed file URLs, paths outside the allowed
+ * directories, or paths that do not exist on disk — so the shell never
+ * receives web-sourced strings as paths.
+ */
+export function resolveOpenablePath(
+  raw: unknown,
+  settings: FileSystemSettings,
+): string | null {
+  if (typeof raw !== 'string') return null;
+  let target = raw.trim();
+  if (target === '') return null;
+  if (/^file:/i.test(target)) {
+    try {
+      target = fileURLToPath(target);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const resolved = normalizePath(sanitizePath(target), settings);
+    validatePath(resolved, settings);
+    return existsSync(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
 }
 
 function overReadSizeWarning(maxReadSize: number): string {

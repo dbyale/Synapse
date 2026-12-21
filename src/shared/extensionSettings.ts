@@ -23,6 +23,7 @@ export type SettingFieldKind =
   | 'number'
   | 'toggle'
   | 'select'
+  | 'multiSelect'
   | 'stringList'
   | 'directory'
   | 'secret';
@@ -33,6 +34,7 @@ export const SETTING_FIELD_KINDS: readonly SettingFieldKind[] = [
   'number',
   'toggle',
   'select',
+  'multiSelect',
   'stringList',
   'directory',
   'secret',
@@ -138,6 +140,7 @@ function cleanDefaultValue(
     case 'toggle':
       return typeof value === 'boolean' ? value : undefined;
     case 'stringList':
+    case 'multiSelect':
       if (!Array.isArray(value)) return undefined;
       return value
         .filter((v): v is string => typeof v === 'string')
@@ -207,6 +210,17 @@ export function coerceValue(
       return true;
     case 'stringList': {
       const list = toList(raw);
+      if (list.length === 0 && Array.isArray(fallback)) return [...fallback];
+      return list;
+    }
+    case 'multiSelect': {
+      // Values come from the declared options only; an empty selection falls
+      // back to the field default so the setting can never be left empty.
+      let list = toList(raw);
+      const allowed = optionValues(field);
+      if (allowed.length > 0) {
+        list = list.filter((v) => allowed.includes(v));
+      }
       if (list.length === 0 && Array.isArray(fallback)) return [...fallback];
       return list;
     }
@@ -289,7 +303,7 @@ export function validateSettingsDef(
     if (placeholder) field.placeholder = placeholder;
     if (f.picker === 'directory') field.picker = 'directory';
 
-    if (kind === 'select') {
+    if (kind === 'select' || kind === 'multiSelect') {
       const options = cleanOptions(f.options);
       if (options) field.options = options;
     }

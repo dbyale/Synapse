@@ -710,7 +710,7 @@ declare global {
 
       openModelsFolder: () => Promise<void>;
       openExternal: (url: string) => Promise<void>;
-      openPath: (filePath: string) => Promise<void>;
+      openPath: (filePath: string, profileId?: string) => Promise<void>;
 
       readFileAsDataUrl: (filePath: string) => Promise<string>;
       readFileAsBuffer: (filePath: string) => Promise<Uint8Array>;

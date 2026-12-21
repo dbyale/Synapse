@@ -87,26 +87,33 @@ export interface SavedSession {
   sources?: Source[];
 }
 
+// Dedup key for a source. A source may legitimately have an empty URL (its
+// link was unusable, e.g. a cloaked search redirect), so those fall back to
+// their title instead of all colliding on "".
+function sourceKey(s: Source): string {
+  return s.url || `title:${s.title.toLowerCase()}`;
+}
+
 // Merges incoming sources into an existing list, deduped by URL, with new
 // entries prepended and 'top' entries promoted.
 export function mergeSources(existing: Source[], incoming: Source[]): Source[] {
   const existingUrls = new Set<string>();
   const kept = existing.filter((s) => {
-    if (existingUrls.has(s.url)) return false;
-    existingUrls.add(s.url);
+    if (existingUrls.has(sourceKey(s))) return false;
+    existingUrls.add(sourceKey(s));
     return true;
   });
   const seen = new Set(existingUrls);
   const toPrepend = incoming.filter((s) => {
-    if (seen.has(s.url)) return false;
-    seen.add(s.url);
+    if (seen.has(sourceKey(s))) return false;
+    seen.add(sourceKey(s));
     return true;
   });
   return [
     ...toPrepend,
     ...kept.map((k) => {
       const promoted = incoming.find(
-        (s) => s.url === k.url && s.kind === 'top',
+        (s) => sourceKey(s) === sourceKey(k) && s.kind === 'top',
       );
       return promoted ? { ...k, kind: 'top' as const } : k;
     }),

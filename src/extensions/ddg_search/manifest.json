@@ -50,12 +50,23 @@
       },
       {
         "key": "defaultBackend",
-        "label": "Search backend",
-        "kind": "select",
+        "label": "Search backends",
+        "kind": "multiSelect",
         "group": "Search defaults",
-        "hint": "auto queries several backends at once.",
-        "default": "auto",
-        "options": ["auto", "bing", "brave", "duckduckgo", "google", "mojeek", "startpage", "yandex", "yahoo", "wikipedia"]
+        "hint": "Search engines to query. All are on by default except Brave, which hides result links behind encrypted redirects that cannot be opened.",
+        "default": ["duckduckgo", "bing", "google", "yahoo", "mojeek", "startpage", "yandex", "wikipedia", "grokipedia"],
+        "options": [
+          { "value": "duckduckgo", "label": "DuckDuckGo" },
+          { "value": "bing", "label": "Bing" },
+          { "value": "google", "label": "Google" },
+          { "value": "brave", "label": "Brave" },
+          { "value": "yahoo", "label": "Yahoo" },
+          { "value": "mojeek", "label": "Mojeek" },
+          { "value": "startpage", "label": "Startpage" },
+          { "value": "yandex", "label": "Yandex" },
+          { "value": "wikipedia", "label": "Wikipedia" },
+          { "value": "grokipedia", "label": "Grokipedia" }
+        ]
       },
       {
         "key": "blockedDomains",

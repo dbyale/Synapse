@@ -383,6 +383,83 @@
   color: var(--text-tertiary, var(--text-secondary));
 }
 
+/* multiSelect: checkbox rows for a fixed option list. */
+.esf-multi {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 4px 0;
+}
+
+.esf-multi-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.esf-multi-option:hover .esf-multi-label {
+  color: var(--accent);
+}
+
+/* Custom-drawn checkbox (Electron is Chromium-only, appearance: none is safe). */
+.esf-multi-option input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.esf-multi-option input[type='checkbox']:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.esf-multi-option input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Checkmark drawn from two borders so it follows the theme without an asset. */
+.esf-multi-option input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 2px;
+  width: 3px;
+  height: 7px;
+  border: solid var(--bg-primary, #fff);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.esf-multi-option input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.esf-multi-option input[type='checkbox']:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.esf-multi-label {
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+
 .esf-list-row {
   display: flex;
   align-items: center;

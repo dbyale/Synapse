@@ -276,3 +276,44 @@ describe('optionLabel', () => {
     expect(optionLabel(mode, 'anything-else')).toBe('anything-else');
   });
 });
+
+describe('multiSelect fields', () => {
+  const def = validateSettingsDef({
+    fields: [
+      {
+        key: 'backends',
+        label: 'Search backends',
+        kind: 'multiSelect',
+        options: [
+          { value: 'duckduckgo', label: 'DuckDuckGo' },
+          { value: 'bing', label: 'Bing' },
+          { value: 'brave', label: 'Brave' },
+        ],
+        default: ['duckduckgo', 'bing'],
+      },
+    ],
+  })!;
+  const field = findField(def, 'backends')!;
+
+  it('keeps options and the array default', () => {
+    expect(field.kind).toBe('multiSelect');
+    expect(field.options).toHaveLength(3);
+    expect(declaredDefaults(def).backends).toEqual(['duckduckgo', 'bing']);
+  });
+
+  it('drops values that are not offered as options', () => {
+    expect(
+      coerceValue(field, ['duckduckgo', 'evil-engine', 'brave'], []),
+    ).toEqual(['duckduckgo', 'brave']);
+  });
+
+  it('an empty or invalid selection falls back to the default', () => {
+    expect(coerceValue(field, [], ['duckduckgo', 'bing'])).toEqual([
+      'duckduckgo',
+      'bing',
+    ]);
+    expect(coerceValue(field, 'not-a-list', ['duckduckgo'])).toEqual([
+      'duckduckgo',
+    ]);
+  });
+});

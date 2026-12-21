@@ -14,6 +14,11 @@ import {
 import { getDiskSpace } from './diskSpace';
 import { convertFileToMarkdown } from './functions/markitdown';
 import {
+  resolveOpenablePath,
+  type FileSystemSettings,
+} from './functions/fileSystem';
+import { getEffectiveSettings } from './extensionSettings';
+import {
   searchModels,
   listModelFiles,
   downloadModel,
@@ -994,12 +999,37 @@ export function registerIpcHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle('shell:openExternal', async (_event, url: string) => {
+    // Only web/mail schemes may leave the app: search results and
+    // model-written markdown links are untrusted and could carry file:,
+    // javascript: or bare relative URLs.
+    let protocol: string;
+    try {
+      protocol = new URL(url).protocol;
+    } catch {
+      return false;
+    }
+    if (!['http:', 'https:', 'mailto:'].includes(protocol)) return false;
     await shell.openExternal(url);
+    return true;
   });
 
-  ipcMain.handle('shell:openPath', async (_event, filePath: string) => {
-    await shell.openPath(filePath);
-  });
+  ipcMain.handle(
+    'shell:openPath',
+    async (_event, filePath: string, profileId?: string) => {
+      // Sources may reference local files (filesystem/sandbox tools). The
+      // path is resolved with the exact same rules the filesystem tools use
+      // (host directory for relative paths, allowed-directories boundary), so
+      // a click opens precisely the file the tool already read — and web-
+      // sourced strings that merely look like paths never reach the shell.
+      const settings = getEffectiveSettings(
+        'filesystem',
+        typeof profileId === 'string' ? profileId : undefined,
+      ) as unknown as FileSystemSettings;
+      const resolved = resolveOpenablePath(filePath, settings);
+      if (!resolved) return '';
+      return shell.openPath(resolved);
+    },
+  );
 
   chatService.setStreamEventCallback((payload) => {
     const win = BrowserWindow.getAllWindows()[0];
