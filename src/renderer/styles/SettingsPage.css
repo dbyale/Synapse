@@ -871,66 +871,17 @@
   }
 }
 
-/* ── Preset picker ─────────────────────────────────────────────────────────
-   One control naming the preset in use; clicking it opens the same kind of
-   picker the chat page uses for profiles, where the library is managed. */
+/* ── Preset card ──────────────────────────────────────────────────────────
+   The same card the picker modal lists presets with (.psm-card), so the
+   chosen preset reads the same on the page as in the list; clicking it opens
+   the picker. */
 
 .speech-preset-picker {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  max-width: 560px;
 }
 
-.speech-preset-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: 280px;
-  max-width: 100%;
-  padding: 9px 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: border-color 0.15s ease;
-}
-
-.speech-preset-trigger:hover {
-  border-color: var(--accent);
-}
-
-.speech-preset-trigger__label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: 1;
-  min-width: 0;
-  color: var(--text-primary);
-}
-
-.speech-preset-trigger__text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.speech-preset-trigger__chevron {
-  flex-shrink: 0;
-  opacity: 0.7;
-}
-
-/* What the trigger costs to use: the picker inside it edits as well as picks,
-   so the count is the only hint the library is not empty. */
-.speech-preset-trigger__note {
-  font-size: 12px;
-  color: var(--text-secondary);
+.speech-preset-card {
+  width: 100%;
 }
 
 /* ── Recogniser status ────────────────────────────────────────────────────

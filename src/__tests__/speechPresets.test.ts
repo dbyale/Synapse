@@ -9,6 +9,7 @@
 import {
   EMPTY_SPEECH_SETTINGS_STORE,
   LEGACY_SPEECH_PRESET_ID,
+  SPEECH_PRESET_OFF,
   activeSpeechPreset,
   activeSpeechSettings,
   deleteSpeechPreset,
@@ -120,6 +121,13 @@ describe('resolving which preset a profile dictates with', () => {
     expect(resolved.preset?.id).toBe('global');
     expect(resolved.source).toBe('global');
     expect(resolved.missingProfilePreset).toBe(true);
+  });
+
+  it('lets a profile turn dictation off over an active global preset', () => {
+    const resolved = resolveSpeechPreset(store, SPEECH_PRESET_OFF);
+    expect(resolved.preset).toBeNull();
+    expect(resolved.source).toBe('profile');
+    expect(resolved.missingProfilePreset).toBe(false);
   });
 
   it('is Off when no preset is active, whatever the profile names', () => {

@@ -8,7 +8,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 2000;
+  /* Above the picker (2100), which can open a delete confirmation over itself. */
+  z-index: 2200;
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   border: none;

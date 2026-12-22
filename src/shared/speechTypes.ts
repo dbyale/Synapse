@@ -135,6 +135,10 @@ export const EMPTY_SPEECH_SETTINGS_STORE: SpeechSettingsStore = {
  *  migration must keep pointing at the same preset afterwards. */
 export const LEGACY_SPEECH_PRESET_ID = 'speech-default';
 
+/** A profile's `speechPresetId` value meaning "this profile dictates with
+ *  nothing", as opposed to '' which follows the global choice. */
+export const SPEECH_PRESET_OFF = 'off';
+
 export function createSpeechPresetId(): string {
   return `speech-${Date.now().toString(36)}-${Math.random()
     .toString(36)
@@ -265,14 +269,20 @@ export function activeSpeechSettings(
 
 /**
  * The preset the recogniser should use. A profile's own choice wins when it
- * still exists; anything else falls back to the global active preset, and no
- * active preset means Off.
+ * still exists, SPEECH_PRESET_OFF turns dictation off for the profile, and
+ * anything else falls back to the global active preset, where no active
+ * preset means Off.
  */
 export function resolveSpeechPreset(
   store: SpeechSettingsStore | undefined,
   profilePresetId?: string | null,
 ): ResolvedSpeechPreset {
   const requested = (profilePresetId ?? '').trim();
+  if (requested === SPEECH_PRESET_OFF) {
+    // The profile deliberately dictates with nothing, so the global choice
+    // does not apply to it.
+    return { preset: null, source: 'profile', missingProfilePreset: false };
+  }
   if (requested) {
     const found = store?.presets.find((p) => p.id === requested) ?? null;
     if (found)

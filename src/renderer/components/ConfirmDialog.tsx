@@ -30,6 +30,9 @@ export default function ConfirmDialog({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
+      // The dialog is often opened over another modal that also listens for
+      // Escape; closing one window must not close the one it sits on.
+      e.stopPropagation();
       onCancel();
     }
   };

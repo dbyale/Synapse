@@ -7,6 +7,7 @@ import {
   MouseEvent,
   KeyboardEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Search,
@@ -36,6 +37,7 @@ import {
   RotateCcw,
   Terminal,
   Mic,
+  MicOff,
 } from 'lucide-react';
 import {
   Profile,
@@ -63,7 +65,21 @@ import ExtensionSettingsForm from './ExtensionSettingsForm';
 import ConfirmDialog from './ConfirmDialog';
 import { sameSettingValue } from '../../shared/extensionSettings';
 import { groupRows, MANAGED_FLAG_KEYS } from '../../shared/llamaFlags';
-import type { SpeechPreset } from '../../shared/speechTypes';
+import type {
+  SpeechPreset,
+  SpeechSettingsStore,
+} from '../../shared/speechTypes';
+import {
+  deleteSpeechPreset,
+  duplicateSpeechPreset,
+  SPEECH_PRESET_OFF,
+  speechPathKey,
+  upsertSpeechPreset,
+} from '../../shared/speechTypes';
+import PresetSelectModal, {
+  type PresetPickerSelection,
+} from './speech/PresetSelectModal';
+import SpeechPresetModal from './speech/SpeechPresetModal';
 import {
   SPEC_TYPE_DFLASH_FAMILY,
   specTypesPriceDraftPMin,
@@ -188,6 +204,7 @@ import {
 import ModelSelectModal from './ModelSelectModal';
 import ProjectorSelectModal from './ProjectorSelectModal';
 import ExternalVisionSetting from './settingsShared/ExternalVisionSetting';
+import './styles/ProfileSelectModal.css';
 import './styles/EditProfileModal.css';
 
 interface VariantData {
@@ -253,10 +270,13 @@ interface EditProfileModalProps {
     totalSize: number;
   }>;
   extensionGroups: ExtensionGroup[];
-  /** Voice-input presets from Settings → Speech, for the per-profile override. */
-  speechPresets: SpeechPreset[];
+  /** Full voice-input preset store from Settings → Voice Input, so the
+   *  profile page can show the same preset picker and edit the same library. */
+  speechStore: SpeechSettingsStore;
   /** Name of the global active preset, shown beside "Use global setting". */
   globalSpeechPresetName: string | null;
+  /** Library edits from the profile's picker are saved back to settings. */
+  onSpeechStoreChange: (next: SpeechSettingsStore) => void;
   onSave: (updatedProfiles: Profile[]) => void;
   onExportProfile: (profile: Profile) => Promise<void>;
   onDuplicateProfile: (profile: Profile) => void;
@@ -1603,77 +1623,150 @@ function MemoryBar({
  * Per-profile voice input. The global preset is the default and the common
  * case; a profile only stores an id when it deliberately wants another
  * recogniser — a Polish profile pointing at the Polish-tuned preset, say.
+ * The card is the preset card from Settings; clicking it opens the same
+ * picker portalled over the profile editor, with "Use global preset" above Off.
  */
+const fileNameOfSpeechPath = (relative: string | undefined): string =>
+  speechPathKey(relative).split('/').pop() ?? '';
+
 function VoiceInputPage({
-  presets,
+  store,
   globalPresetName,
   value,
   onChange,
+  onStoreChange,
 }: {
-  presets: SpeechPreset[];
+  store: SpeechSettingsStore;
   globalPresetName: string | null;
   value: string;
   onChange: (value: string) => void;
+  onStoreChange: (next: SpeechSettingsStore) => void;
 }) {
-  const missing = !!value && !presets.some((preset) => preset.id === value);
+  const presets = store.presets;
+  const isOff = value === SPEECH_PRESET_OFF;
+  const selectedPreset =
+    !isOff && value
+      ? (presets.find((preset) => preset.id === value) ?? null)
+      : null;
+  const missing = !!value && !isOff && !selectedPreset;
+  // Same two windows the settings page uses over its card: the picker is
+  // always the library view, and the editor holds the one preset being edited.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [editing, setEditing] = useState<SpeechPreset | null | undefined>(
+    undefined,
+  );
+  const [pendingDelete, setPendingDelete] = useState<SpeechPreset | null>(null);
+  const [modelsDirectory, setModelsDirectory] = useState('');
+  const [gpuDefault, setGpuDefault] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    window.electronAPI
+      .loadSettings()
+      .then((s) => {
+        if (cancelled) return;
+        setModelsDirectory(s?.modelsDirectory ?? '');
+      })
+      .catch(() => undefined);
+    window.electronAPI
+      .getSpeechGpuDefault()
+      .then((gpuValue) => {
+        if (cancelled) return;
+        setGpuDefault(gpuValue?.gpuLayers ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selection: PresetPickerSelection = isOff
+    ? { kind: 'off' }
+    : selectedPreset
+      ? { kind: 'preset', id: selectedPreset.id }
+      : { kind: 'global' };
+
+  const handlePick = (picked: PresetPickerSelection) => {
+    if (picked.kind === 'global') onChange('');
+    else if (picked.kind === 'off') onChange(SPEECH_PRESET_OFF);
+    else onChange(picked.id);
+    setPickerOpen(false);
+  };
+
+  const handleSavePreset = (preset: SpeechPreset) => {
+    onStoreChange(upsertSpeechPreset(store, preset));
+    setEditing(undefined);
+    setPickerOpen(true);
+  };
+
+  const handleDuplicate = (preset: SpeechPreset) => {
+    const result = duplicateSpeechPreset(store, preset.id);
+    if (result) onStoreChange(result.store);
+  };
+
+  const handleDelete = (preset: SpeechPreset) => {
+    const next = deleteSpeechPreset(store, preset.id);
+    onStoreChange(next);
+    if (value === preset.id) onChange('');
+    setPendingDelete(null);
+  };
+
+  const handleNew = () => {
+    setEditing(null);
+    setPickerOpen(false);
+  };
+
+  const summaryTitle = isOff
+    ? 'Off'
+    : selectedPreset
+      ? selectedPreset.name
+      : missing
+        ? 'Missing preset'
+        : 'Use global preset';
+  const summaryModel = isOff
+    ? 'This profile dictates with nothing, even when voice input is on globally.'
+    : selectedPreset
+      ? fileNameOfSpeechPath(selectedPreset.model) || 'No model selected'
+      : missing
+        ? 'The preset this profile used is no longer in the library. Click to choose another.'
+        : globalPresetName
+          ? `Follows “${globalPresetName}”, the preset chosen in Settings → Voice Input.`
+          : 'Voice input is off globally: no preset is chosen in Settings.';
+
   return (
     <div className="epm-voice-page">
-      <h3 className="epm-page-title">Voice Input</h3>
       <p className="epm-page-desc">
         Choose which recogniser preset this profile dictates with. Presets are
-        created and edited in Settings → Speech.
+        kept in the same library as in Settings → Voice Input, so picking one
+        here or changing one here changes it for everything.
       </p>
 
-      <div
-        className="epm-voice-list"
-        role="radiogroup"
-        aria-label="Voice input preset"
+      <button
+        type="button"
+        className="psm-card epm-voice-card"
+        onClick={() => setPickerOpen(true)}
+        title="Choose the voice input preset for this profile"
       >
-        <button
-          type="button"
-          role="radio"
-          aria-checked={value === ''}
-          className={`epm-voice-row${value === '' ? ' epm-voice-row--active' : ''}`}
-          onClick={() => onChange('')}
-        >
-          <span className="epm-voice-radio" aria-hidden="true" />
-          <span className="epm-voice-body">
-            <span className="epm-voice-name">Use global setting</span>
-            <span className="epm-voice-meta">
-              {globalPresetName
-                ? `${globalPresetName} — changes in Settings follow this profile.`
-                : 'Voice input is off globally.'}
-            </span>
+        <div className="psm-card__title-row">
+          <span className="psm-card__icon" aria-hidden="true">
+            {isOff || missing ? (
+              <MicOff size={16} />
+            ) : selectedPreset ? (
+              <Mic size={16} />
+            ) : (
+              <Settings size={16} />
+            )}
           </span>
-        </button>
-
-        {presets.map((preset) => {
-          const selected = value === preset.id;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              className={`epm-voice-row${selected ? ' epm-voice-row--active' : ''}`}
-              onClick={() => onChange(preset.id)}
-            >
-              <span className="epm-voice-radio" aria-hidden="true" />
-              <span className="epm-voice-body">
-                <span className="epm-voice-name">{preset.name}</span>
-                <span className="epm-voice-meta">
-                  {(preset.model ?? '').split('/').pop() || 'No model selected'}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+          <h3>{summaryTitle}</h3>
+          <ChevronDown size={16} className="psm-card__chevron" />
+        </div>
+        <p className="psm-card__model">{summaryModel}</p>
+      </button>
 
       {presets.length === 0 && (
         <p className="epm-voice-hint">
-          There are no voice presets yet. Create one in Settings → Speech, then
-          it will appear here.
+          There are no voice presets yet. Create one here, or in Settings →
+          Voice Input, and it will be selectable.
         </p>
       )}
       {missing && (
@@ -1682,6 +1775,58 @@ function VoiceInputPage({
           back to the global setting until another one is chosen.
         </p>
       )}
+
+      {pickerOpen && (
+        <PresetSelectModal
+          store={store}
+          selection={selection}
+          allowGlobal
+          onPick={handlePick}
+          onEdit={(preset) => {
+            setEditing(preset);
+            setPickerOpen(false);
+          }}
+          onDuplicate={handleDuplicate}
+          onDelete={(preset) => setPendingDelete(preset)}
+          onNew={handleNew}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+
+      {editing !== undefined &&
+        createPortal(
+          <SpeechPresetModal
+            preset={editing}
+            store={store}
+            modelsDirectory={modelsDirectory}
+            gpuDefault={gpuDefault}
+            onClose={() => {
+              setEditing(undefined);
+              setPickerOpen(true);
+            }}
+            onSave={handleSavePreset}
+          />,
+          document.body,
+        )}
+
+      {pendingDelete &&
+        createPortal(
+          <ConfirmDialog
+            title="Delete preset"
+            confirmText="Delete"
+            cancelText="Cancel"
+            danger
+            message={
+              <>
+                Remove &ldquo;{pendingDelete.name}&rdquo; from the library? Its
+                model stays on disk.
+              </>
+            }
+            onConfirm={() => handleDelete(pendingDelete)}
+            onCancel={() => setPendingDelete(null)}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
@@ -1911,22 +2056,17 @@ function MainPage({
             onClick={() => onNavigate('performance')}
           />
         )}
+
+        <SectionCard
+          icon={<Mic size={20} />}
+          title="Voice Input"
+          preview={speechPresetLabel}
+          onClick={() => onNavigate('voice-input')}
+        />
       </div>
 
       <div className="epm-main-right">
-        <div
-          className="epm-sub-header"
-          style={{
-            marginBottom: '8px',
-            fontSize: '14px',
-            fontWeight: 600,
-            color: 'var(--text-secondary)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-          }}
-        >
-          Settings
-        </div>
+        <div className="epm-sub-header epm-sub-header--column">Settings</div>
         <SectionCard
           icon={<MessageSquare size={20} />}
           title="System Prompt"
@@ -1948,12 +2088,6 @@ function MainPage({
               : 'Disabled'
           }
           onClick={() => onNavigate('context-shift')}
-        />
-        <SectionCard
-          icon={<Mic size={20} />}
-          title="Voice Input"
-          preview={speechPresetLabel}
-          onClick={() => onNavigate('voice-input')}
         />
         <SectionCard
           icon={<Settings size={20} />}
@@ -6512,8 +6646,9 @@ export default function EditProfileModal({
   defaultCorsMethods,
   defaultCorsHeaders,
   defaultCorsCredentials,
-  speechPresets,
+  speechStore,
   globalSpeechPresetName,
+  onSpeechStoreChange,
 }: EditProfileModalProps) {
   const [currentPage, setCurrentPage] = useState('main');
   const [navDirection, setNavDirection] = useState<'forward' | 'backward'>(
@@ -8293,12 +8428,20 @@ export default function EditProfileModal({
       : crumb,
   );
 
-  const speechPresetLabel = editSpeechPresetId
-    ? (speechPresets.find((preset) => preset.id === editSpeechPresetId)?.name ??
-      'Missing preset — uses global')
-    : globalSpeechPresetName
+  const speechPresetLabel = (() => {
+    // The profile's own choice wins; "Use global" follows whatever the global
+    // store has active, which globalSpeechPresetName already reflects.
+    if (editSpeechPresetId === SPEECH_PRESET_OFF) return 'Off (this profile)';
+    if (editSpeechPresetId) {
+      return (
+        speechStore.presets.find((preset) => preset.id === editSpeechPresetId)
+          ?.name ?? 'Missing preset — uses global'
+      );
+    }
+    return globalSpeechPresetName
       ? `Global — ${globalSpeechPresetName}`
       : 'Global — off';
+  })();
 
   const renderPage = () => {
     if (isSearching) {
@@ -8463,10 +8606,11 @@ export default function EditProfileModal({
       case 'voice-input':
         return (
           <VoiceInputPage
-            presets={speechPresets}
+            store={speechStore}
             globalPresetName={globalSpeechPresetName}
             value={editSpeechPresetId}
             onChange={setEditSpeechPresetId}
+            onStoreChange={onSpeechStoreChange}
           />
         );
       case 'server-settings':

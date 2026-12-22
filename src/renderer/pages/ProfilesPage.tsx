@@ -20,7 +20,7 @@ import {
   Shield,
   Upload,
 } from 'lucide-react';
-import type { LocalModel } from '../preload.d';
+import type { AppSettings, LocalModel } from '../preload.d';
 import { Profile } from '../types/profile';
 import {
   getImportedProfiles,
@@ -52,7 +52,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { resolveProfileIcon } from '../utils/profileIcon';
 import {
   activeSpeechPreset,
-  type SpeechPreset,
+  type SpeechSettingsStore,
 } from '../../shared/speechTypes';
 import '../styles/ProfilesPage.css';
 
@@ -185,11 +185,18 @@ export default function ProfilesPage() {
   const [defaultCorsMethods, setDefaultCorsMethods] = useState('');
   const [defaultCorsHeaders, setDefaultCorsHeaders] = useState('');
   const [defaultCorsCredentials, setDefaultCorsCredentials] = useState(true);
-  // Voice-input presets, for the per-profile override page.
-  const [speechPresets, setSpeechPresets] = useState<SpeechPreset[]>([]);
-  const [globalSpeechPresetName, setGlobalSpeechPresetName] = useState<
-    string | null
-  >(null);
+  // Voice-input settings, for the per-profile override page. The whole store
+  // lives in state so the profile modal can show the same preset picker the
+  // settings page shows, and edits from either side are saved back through
+  // saveSettings.
+  const [speechStore, setSpeechStore] = useState<SpeechSettingsStore | null>(
+    null,
+  );
+  const globalSpeechPresetName =
+    activeSpeechPreset(speechStore ?? undefined)?.name ?? null;
+  // The full settings object from the last load, so a speech-store write does
+  // not have to re-read settings to keep the rest of it intact.
+  const speechSettingsBaseRef = useRef<AppSettings | null>(null);
 
   // ── Load profiles, settings, and local models on mount ──
   useEffect(() => {
@@ -233,8 +240,7 @@ export default function ProfilesPage() {
         if (s.corsHeaders !== undefined) setDefaultCorsHeaders(s.corsHeaders);
         if (s.corsCredentials !== undefined)
           setDefaultCorsCredentials(s.corsCredentials);
-        setSpeechPresets(s.speech?.presets ?? []);
-        setGlobalSpeechPresetName(activeSpeechPreset(s.speech)?.name ?? null);
+        if (s.speech) setSpeechStore(s.speech);
       } catch {
         // Silently fail
       }
@@ -243,6 +249,23 @@ export default function ProfilesPage() {
     window.addEventListener('settings-changed', loadSettings);
     return () => window.removeEventListener('settings-changed', loadSettings);
   }, []);
+
+  const handleSpeechStoreChange = (next: SpeechSettingsStore) => {
+    setSpeechStore(next);
+    // A preset-library edit is a settings edit: save the whole settings object
+    // so nothing else on it is dropped, and tell the rest of the app.
+    void (async () => {
+      try {
+        const base =
+          speechSettingsBaseRef.current ??
+          (await window.electronAPI.loadSettings());
+        speechSettingsBaseRef.current = base;
+        await window.electronAPI.saveSettings({ ...base, speech: next });
+      } catch {
+        // Silently fail
+      }
+    })();
+  };
 
   // ── Persist to localStorage and notify ChatPage ──
   const saveProfiles = (updated: Profile[], suppressEvent = false) => {
@@ -1113,8 +1136,9 @@ export default function ProfilesPage() {
           defaultCorsMethods={defaultCorsMethods}
           defaultCorsHeaders={defaultCorsHeaders}
           defaultCorsCredentials={defaultCorsCredentials}
-          speechPresets={speechPresets}
+          speechStore={speechStore ?? { presets: [], activePresetId: null }}
           globalSpeechPresetName={globalSpeechPresetName}
+          onSpeechStoreChange={handleSpeechStoreChange}
         />
       )}
     </div>

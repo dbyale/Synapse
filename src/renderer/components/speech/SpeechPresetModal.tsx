@@ -271,9 +271,11 @@ export default function SpeechPresetModal({
       onKeyDown={(event) => {
         // Escape closes the picker that is on top, not the preset itself: the
         // model and projector lists are rendered inside this element, so their
-        // key events reach here as well.
-        if (event.key !== 'Escape' || showModelModal || showProjectorModal)
-          return;
+        // key events reach here as well. Never let the key reach a modal this
+        // one was opened over.
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        if (showModelModal || showProjectorModal) return;
         onClose();
       }}
     >

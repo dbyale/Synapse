@@ -1473,6 +1473,16 @@
   margin-bottom: 24px;
 }
 
+/* Column heading above the section-card groups on the main page. */
+.epm-sub-header--column {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
 /* ── Scrollbar styling ── */
 
 .epm-page::-webkit-scrollbar {
@@ -2126,7 +2136,9 @@
   flex-shrink: 0;
 }
 
-/* ── Voice input page ── */
+/* ── Voice input page ──
+   The preset choices reuse the preset picker's card look (.psm-card), so this
+   page only needs its layout, its card gap and the hints. */
 
 .epm-voice-page {
   display: flex;
@@ -2135,78 +2147,10 @@
   max-width: 680px;
 }
 
-.epm-voice-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.epm-voice-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.epm-voice-card {
+  max-width: 520px;
   width: 100%;
-  padding: 12px 14px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-primary);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
-}
-
-.epm-voice-row:hover {
-  border-color: var(--accent-hover, var(--accent));
-}
-
-.epm-voice-row--active {
-  border-color: var(--accent);
-  background: var(--bg-secondary);
-}
-
-.epm-voice-radio {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2px solid var(--border);
-  position: relative;
-}
-
-.epm-voice-row--active .epm-voice-radio {
-  border-color: var(--accent);
-}
-
-.epm-voice-row--active .epm-voice-radio::after {
-  content: '';
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-.epm-voice-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.epm-voice-name {
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.epm-voice-meta {
-  font-size: 12px;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  align-self: flex-start;
 }
 
 .epm-voice-hint {

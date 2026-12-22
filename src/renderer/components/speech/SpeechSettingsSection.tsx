@@ -182,25 +182,25 @@ export default function SpeechSettingsSection({
         <div className="speech-preset-picker">
           <button
             type="button"
-            className="speech-preset-trigger"
+            className="psm-card speech-preset-card"
             onClick={() => setPickerOpen(true)}
             title="Choose the voice input preset"
           >
-            <span className="speech-preset-trigger__label">
-              {active ? <Mic size={14} /> : <MicOff size={14} />}
-              <span className="speech-preset-trigger__text">
-                {active ? active.name : 'Off'}
+            <div className="psm-card__title-row">
+              <span className="psm-card__icon" aria-hidden="true">
+                {active ? <Mic size={16} /> : <MicOff size={16} />}
               </span>
-            </span>
-            <ChevronDown size={14} className="speech-preset-trigger__chevron" />
+              <h3>{active ? active.name : 'Off'}</h3>
+              <ChevronDown size={16} className="psm-card__chevron" />
+            </div>
+            <p className="psm-card__model">
+              {active
+                ? fileNameOf(active.model) || 'No model selected'
+                : store.presets.length === 0
+                  ? 'No presets yet — click to create one'
+                  : 'Click to choose a preset'}
+            </p>
           </button>
-          <span className="speech-preset-trigger__note">
-            {store.presets.length === 0
-              ? 'No presets yet'
-              : `${String(store.presets.length)} preset${
-                  store.presets.length === 1 ? '' : 's'
-                } · click to choose or edit`}
-          </span>
         </div>
 
         {active ? (
@@ -306,8 +306,14 @@ export default function SpeechSettingsSection({
       {pickerOpen && (
         <PresetSelectModal
           store={store}
-          onSelect={(presetId) =>
-            saveStore({ ...store, activePresetId: presetId })
+          selection={
+            active ? { kind: 'preset', id: active.id } : { kind: 'off' }
+          }
+          onPick={(picked) =>
+            saveStore({
+              ...store,
+              activePresetId: picked.kind === 'preset' ? picked.id : null,
+            })
           }
           onEdit={(preset) => {
             setEditing(preset);
