@@ -171,7 +171,10 @@ function normalizeSpeechNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-function normalizeSpeechPreset(raw: unknown): SpeechPreset | null {
+/** Rebuilds a preset from untrusted input (settings.json, a shared profile
+ *  file), keeping only the fields the recogniser understands. A preset with no
+ *  id cannot be referenced, so it is dropped rather than repaired. */
+export function normalizeSpeechPreset(raw: unknown): SpeechPreset | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Record<string, unknown>;
   const id = typeof value.id === 'string' ? value.id.trim() : '';

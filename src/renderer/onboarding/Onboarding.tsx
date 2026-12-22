@@ -21,6 +21,14 @@ import {
   type OnboardingProfileSelection,
 } from './profileCatalog';
 import { mergeOnboardingProfiles } from './profileStorage';
+import {
+  EMPTY_SPEECH_SETTINGS_STORE,
+  type SpeechSettingsStore,
+} from '../../shared/speechTypes';
+import {
+  applyImportedPresetIds,
+  resolveImportedSpeechPresets,
+} from '../utils/synprofile';
 import type { BackendInfo } from '../preload.d';
 import './onboarding.css';
 
@@ -224,10 +232,39 @@ export default function Onboarding() {
   );
 
   const handleFinish = useCallback(
-    (profileId: string | null) => {
+    async (profileId: string | null) => {
       const selection = readOnboardingProfileSelection();
       if (selection) {
-        mergeOnboardingProfiles(selection.profiles);
+        let selectionProfiles = selection.profiles;
+        const incomingPresets = selection.presets ?? [];
+        if (incomingPresets.length > 0) {
+          try {
+            const current = await window.electronAPI.loadSettings();
+            const store = current.speech ?? EMPTY_SPEECH_SETTINGS_STORE;
+            const { presets: added, idMap } = resolveImportedSpeechPresets(
+              incomingPresets,
+              store,
+            );
+            if (added.length > 0) {
+              selectionProfiles = applyImportedPresetIds(
+                selectionProfiles,
+                idMap,
+              );
+              const nextSpeech: SpeechSettingsStore = {
+                presets: [...store.presets, ...added],
+                activePresetId: store.activePresetId ?? added[0].id,
+              };
+              await window.electronAPI.saveSettings({
+                ...current,
+                speech: nextSpeech,
+              });
+              window.dispatchEvent(new Event('settings-changed'));
+            }
+          } catch {
+            // Seeding a voice preset must never stop setup from finishing.
+          }
+        }
+        mergeOnboardingProfiles(selectionProfiles);
       }
       if (profileId) {
         localStorage.setItem('selectedProfileId', profileId);

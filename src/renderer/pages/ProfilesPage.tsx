@@ -23,8 +23,11 @@ import {
 import type { AppSettings, LocalModel } from '../preload.d';
 import { Profile } from '../types/profile';
 import {
+  applyImportedPresetIds,
+  collectReferencedPresets,
   getImportedProfiles,
   parseSynProfileCollection,
+  resolveImportedSpeechPresets,
   sanitizeProfileFilename,
   serializeSynProfileCollection,
   SYNPROFILE_EXTENSION,
@@ -51,6 +54,7 @@ import EditProfileModal from '../components/EditProfileModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { resolveProfileIcon } from '../utils/profileIcon';
 import {
+  EMPTY_SPEECH_SETTINGS_STORE,
   activeSpeechPreset,
   type SpeechSettingsStore,
 } from '../../shared/speechTypes';
@@ -261,6 +265,9 @@ export default function ProfilesPage() {
           (await window.electronAPI.loadSettings());
         speechSettingsBaseRef.current = base;
         await window.electronAPI.saveSettings({ ...base, speech: next });
+        // ChatPage and the speech card listen for this to pick up a preset
+        // library an import added.
+        window.dispatchEvent(new Event('settings-changed'));
       } catch {
         // Silently fail
       }
@@ -282,6 +289,7 @@ export default function ProfilesPage() {
     try {
       const content = serializeSynProfileCollection([profile], {
         getSettingsDef,
+        presets: collectReferencedPresets([profile], speechStore ?? undefined),
       });
       const filename = sanitizeProfileFilename(profile.name);
       const savedPath = await window.electronAPI.saveTextFile({
@@ -324,13 +332,22 @@ export default function ProfilesPage() {
       const availableToolNames = getAvailableToolNames();
       const availableTools =
         availableToolNames.length > 0 ? new Set(availableToolNames) : undefined;
+      const existingSpeech = speechStore ?? EMPTY_SPEECH_SETTINGS_STORE;
+      const { presets: importedPresets, idMap: presetIdMap } =
+        resolveImportedSpeechPresets(
+          (collection.presets ?? []).map((record) => record.preset),
+          existingSpeech,
+        );
       const existingIds = new Set(profiles.map((profile) => profile.id));
       const existingNames = new Set(
         profiles.map((profile) => normalizeProfileName(profile.name)),
       );
       const imported: Profile[] = [];
 
-      getImportedProfiles(collection).forEach((profile) => {
+      applyImportedPresetIds(
+        getImportedProfiles(collection),
+        presetIdMap,
+      ).forEach((profile) => {
         const id = getUniqueProfileId(profile.id, existingIds);
         const name = getImportedProfileName(profile.name, existingNames);
         existingIds.add(id);
@@ -344,8 +361,8 @@ export default function ProfilesPage() {
           id,
           name,
           ...(enabledTools ? { tools: enabledTools } : {}),
-          // An approval whose tool this machine cannot offer gates nothing, so
-          // it goes with the tool rather than waiting to be re-enabled.
+          // An approval whose tool this machine cannot offer gates nothing,
+          // so it goes with the tool rather than waiting to be re-enabled.
           ...(profile.toolApprovals && enabledTools
             ? {
                 toolApprovals: profile.toolApprovals.filter((tool) =>
@@ -356,21 +373,35 @@ export default function ProfilesPage() {
         });
       });
 
-      if (imported.length === 0) {
-        setNotice('No profiles were found in this file.');
+      if (imported.length === 0 && importedPresets.length === 0) {
+        setNotice('No profiles or voice presets were found in this file.');
         return;
       }
 
-      const updated = [...imported, ...profiles].map((profile, index) => ({
-        ...profile,
-        order: index,
-      }));
-      saveProfiles(updated);
-      setNotice(
-        `Imported ${imported.length} profile${
-          imported.length === 1 ? '' : 's'
-        }.`,
-      );
+      if (imported.length > 0) {
+        const updated = [...imported, ...profiles].map((profile, index) => ({
+          ...profile,
+          order: index,
+        }));
+        saveProfiles(updated);
+      }
+      if (importedPresets.length > 0) {
+        handleSpeechStoreChange({
+          presets: [...existingSpeech.presets, ...importedPresets],
+          activePresetId: existingSpeech.activePresetId,
+        });
+      }
+      const parts = [
+        imported.length > 0
+          ? `${imported.length} profile${imported.length === 1 ? '' : 's'}`
+          : null,
+        importedPresets.length > 0
+          ? `${importedPresets.length} voice preset${
+              importedPresets.length === 1 ? '' : 's'
+            }`
+          : null,
+      ].filter(Boolean);
+      setNotice(`Imported ${parts.join(' and ')}.`);
     } catch (err) {
       setError(
         `Could not import profiles: ${

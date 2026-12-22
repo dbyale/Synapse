@@ -2,6 +2,15 @@ import type { Profile } from '../types/profile';
 import type { ExtensionSettingsDef } from '../../shared/extensionSettings';
 import { sanitizeToolSettings } from '../../shared/extensionSettings';
 import {
+  SPEECH_PRESET_OFF,
+  createSpeechPresetId,
+  normalizeSpeechPreset,
+  uniqueSpeechPresetName,
+  type SpeechPreset,
+  type SpeechSettingsStore,
+} from '../../shared/speechTypes';
+import {
+  getPresetDownloads,
   getProfileDownloads,
   parseDownloadLink,
   type ProfileDownloadLinks,
@@ -9,6 +18,10 @@ import {
 
 export const SYNPROFILE_FORMAT = 'synprofile';
 export const SYNPROFILE_VERSION = 1;
+export const SYNPROFILE_PRESETS_VERSION = 2;
+export type SynProfileVersion =
+  | typeof SYNPROFILE_VERSION
+  | typeof SYNPROFILE_PRESETS_VERSION;
 export const SYNPROFILE_EXTENSION = 'synprofile';
 
 /**
@@ -22,6 +35,10 @@ export type SettingsDefProvider = (
 
 export interface SynProfileOptions {
   getSettingsDef?: SettingsDefProvider;
+  /** Voice presets to carry alongside the profiles. A profile's
+   *  `speechPresetId` names one of these by id; import remaps the reference
+   *  when the local library already has a preset under that id. */
+  presets?: readonly SpeechPreset[];
 }
 
 export interface SynProfileRecord {
@@ -29,11 +46,17 @@ export interface SynProfileRecord {
   downloads?: ProfileDownloadLinks;
 }
 
+export interface SynSpeechPresetRecord {
+  preset: SpeechPreset;
+  downloads?: ProfileDownloadLinks;
+}
+
 export interface SynProfileCollection {
   format: typeof SYNPROFILE_FORMAT;
-  version: typeof SYNPROFILE_VERSION;
+  version: SynProfileVersion;
   exportedAt?: string;
   profiles: SynProfileRecord[];
+  presets?: SynSpeechPresetRecord[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -136,6 +159,101 @@ function normalizeDownloads(value: unknown): ProfileDownloadLinks | undefined {
     throw new Error('downloads must include a model or projector link');
   }
   return downloads;
+}
+
+function repoIdFromPath(value: string | undefined): string | undefined {
+  const parts = (value ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean);
+  if (parts.length < 3) return undefined;
+  return `${parts[0]}/${parts[1]}`;
+}
+
+/** One preset as it travels in a collection. Only fields the recogniser reads
+ *  survive, and the model/projector paths must stay relative to the models
+ *  directory so an imported file can never point outside it. */
+function recordFromPreset(preset: SpeechPreset): SynSpeechPresetRecord {
+  const id = requiredString(preset.id, 'preset.id');
+  const name = requiredString(preset.name, 'preset.name');
+  const model = safePath(preset.model, `preset "${name}" model`);
+  const projector = preset.projector
+    ? safePath(preset.projector, `preset "${name}" projector`)
+    : undefined;
+  const normalized = normalizeSpeechPreset({
+    ...preset,
+    id,
+    name,
+    model,
+    projector,
+  });
+  if (!normalized) throw new Error(`Preset "${name}" is not valid`);
+  const downloads = getPresetDownloads(normalized);
+  return {
+    preset: normalized,
+    ...(downloads.model || downloads.projector ? { downloads } : {}),
+  };
+}
+
+function normalizePresetRecord(
+  value: unknown,
+  index: number,
+): SynSpeechPresetRecord {
+  const label = `preset ${index + 1}`;
+  if (!isRecord(value) || !isRecord(value.preset)) {
+    throw new Error(`${label} is missing preset data`);
+  }
+  const raw = value.preset;
+  const id = requiredString(raw.id, `${label} id`);
+  const name = requiredString(raw.name, `${label} name`);
+  const downloads = normalizeDownloads(value.downloads);
+  const candidate: Record<string, unknown> = { ...raw, id, name };
+
+  if (downloads?.model) {
+    const model = parseDownloadLink(downloads.model);
+    candidate.model = `${model.repoId}/${model.filename}`;
+    // The projector is derived from the projector download link below (or
+    // from the preset's own relative path), never from a stale path the file
+    // carried alongside the link.
+    delete candidate.projector;
+  }
+  const modelPath = safePath(candidate.model, `${label} model`);
+  candidate.model = modelPath;
+
+  if (downloads?.projector) {
+    const projector = parseDownloadLink(downloads.projector);
+    const modelRepo = downloads.model
+      ? parseDownloadLink(downloads.model).repoId
+      : repoIdFromPath(modelPath);
+    if (modelRepo && projector.repoId !== modelRepo) {
+      throw new Error(
+        `${label} projector must use the same repository as its model`,
+      );
+    }
+    const filename = lastPathPart(projector.filename) ?? projector.filename;
+    candidate.projector = `${projector.repoId}/projectors/${filename}`;
+  }
+  if (candidate.projector !== undefined && candidate.projector !== null) {
+    const projectorPath = safePath(candidate.projector, `${label} projector`);
+    candidate.projector = projectorPath;
+    const modelRepo = repoIdFromPath(modelPath);
+    const projectorRepo = repoIdFromPath(projectorPath);
+    if (modelRepo && projectorRepo && modelRepo !== projectorRepo) {
+      throw new Error(
+        `${label} projector must use the same repository as its model`,
+      );
+    }
+  } else {
+    delete candidate.projector;
+  }
+
+  const normalized = normalizeSpeechPreset(candidate);
+  if (!normalized) throw new Error(`${label} is not valid`);
+  return {
+    preset: normalized,
+    ...(downloads ? { downloads } : {}),
+  };
 }
 
 function applyModelFields(
@@ -309,14 +427,36 @@ export function parseSynProfileCollection(
   if (value.format !== SYNPROFILE_FORMAT) {
     throw new Error(`Unsupported profile format: ${String(value.format)}`);
   }
-  if (value.version !== SYNPROFILE_VERSION) {
+  if (
+    value.version !== SYNPROFILE_VERSION &&
+    value.version !== SYNPROFILE_PRESETS_VERSION
+  ) {
     throw new Error(`Unsupported profile version: ${String(value.version)}`);
   }
-  if (!Array.isArray(value.profiles) || value.profiles.length === 0) {
+  if (value.profiles !== undefined && !Array.isArray(value.profiles)) {
+    throw new Error('profiles must be a list');
+  }
+  const presetRecords: SynSpeechPresetRecord[] = [];
+  if (value.presets !== undefined) {
+    if (!Array.isArray(value.presets)) {
+      throw new Error('presets must be a list');
+    }
+    const seenPresetIds = new Set<string>();
+    value.presets.forEach((entry, index) => {
+      const record = normalizePresetRecord(entry, index);
+      if (seenPresetIds.has(record.preset.id)) {
+        throw new Error(`Duplicate preset id: ${record.preset.id}`);
+      }
+      seenPresetIds.add(record.preset.id);
+      presetRecords.push(record);
+    });
+  }
+  const profileEntries = Array.isArray(value.profiles) ? value.profiles : [];
+  if (profileEntries.length === 0 && presetRecords.length === 0) {
     throw new Error('The profile collection is empty');
   }
 
-  const profiles = value.profiles.map((entry, index) => {
+  const profiles = profileEntries.map((entry, index) => {
     if (!isRecord(entry) || !isRecord(entry.profile)) {
       throw new Error(`Profile ${index + 1} is missing profile data`);
     }
@@ -333,11 +473,12 @@ export function parseSynProfileCollection(
 
   return {
     format: SYNPROFILE_FORMAT,
-    version: SYNPROFILE_VERSION,
+    version: value.version,
     ...(typeof value.exportedAt === 'string'
       ? { exportedAt: value.exportedAt }
       : {}),
     profiles,
+    ...(presetRecords.length > 0 ? { presets: presetRecords } : {}),
   };
 }
 
@@ -345,16 +486,26 @@ export function createSynProfileCollection(
   profiles: readonly Profile[],
   options?: SynProfileOptions,
 ): SynProfileCollection {
-  if (profiles.length === 0) {
+  const presets = new Map<string, SynSpeechPresetRecord>();
+  (options?.presets ?? []).forEach((preset) => {
+    if (presets.has(preset.id)) return;
+    presets.set(preset.id, recordFromPreset(preset));
+  });
+  if (profiles.length === 0 && presets.size === 0) {
     throw new Error('No profiles to export');
   }
+  const presetRecords = Array.from(presets.values());
   return {
     format: SYNPROFILE_FORMAT,
-    version: SYNPROFILE_VERSION,
+    version:
+      presetRecords.length > 0
+        ? SYNPROFILE_PRESETS_VERSION
+        : SYNPROFILE_VERSION,
     exportedAt: new Date().toISOString(),
     profiles: profiles.map((profile) =>
       recordFromProfile(profile, options?.getSettingsDef),
     ),
+    ...(presetRecords.length > 0 ? { presets: presetRecords } : {}),
   };
 }
 
@@ -373,6 +524,85 @@ export function getImportedProfiles(
   collection: SynProfileCollection,
 ): Profile[] {
   return collection.profiles.map((record) => record.profile);
+}
+
+/** The presets a set of profiles points at, in library order. Used by exports
+ *  so a shared profile arrives with the voice setup it names. */
+export function collectReferencedPresets(
+  profiles: readonly Profile[],
+  store: SpeechSettingsStore | undefined,
+): SpeechPreset[] {
+  if (!store) return [];
+  const wanted = new Set<string>();
+  profiles.forEach((profile) => {
+    const id = profile.speechPresetId?.trim();
+    if (id && id !== SPEECH_PRESET_OFF) wanted.add(id);
+  });
+  return store.presets.filter((preset) => wanted.has(preset.id));
+}
+
+export interface ResolvedImportedPresets {
+  /** Presets ready to be appended to the local library. */
+  presets: SpeechPreset[];
+  /** File preset id -> local preset id, for rewriting profile references. */
+  idMap: Map<string, string>;
+}
+
+/**
+ * Gives imported presets a place in the local library: ids already taken are
+ * replaced (bundled onboarding presets keep their authored ids on a fresh
+ * install), and every name is made unique so two presets never look alike in
+ * the picker.
+ */
+export function resolveImportedSpeechPresets(
+  incoming: readonly SpeechPreset[],
+  existing: SpeechSettingsStore | undefined,
+): ResolvedImportedPresets {
+  const store: SpeechSettingsStore = {
+    presets: [...(existing?.presets ?? [])],
+    activePresetId: existing?.activePresetId ?? null,
+  };
+  const usedIds = new Set(store.presets.map((preset) => preset.id));
+  const idMap = new Map<string, string>();
+  const presets: SpeechPreset[] = [];
+  incoming.forEach((source) => {
+    let { id } = source;
+    if (!id || usedIds.has(id)) {
+      id = createSpeechPresetId();
+      let suffix = 1;
+      while (usedIds.has(id)) {
+        id = `${createSpeechPresetId()}-${suffix}`;
+        suffix += 1;
+      }
+    }
+    usedIds.add(id);
+    const name = uniqueSpeechPresetName(store, source.name);
+    const preset: SpeechPreset = { ...source, id, name };
+    presets.push(preset);
+    store.presets.push(preset);
+    idMap.set(source.id, id);
+  });
+  return { presets, idMap };
+}
+
+/**
+ * Rewrites profile voice choices to the ids their imported presets were given.
+ * `off` is a sentinel, not an id, and an id the file did not carry is left
+ * alone so the resolver's existing fallback (or a matching local preset) still
+ * applies.
+ */
+export function applyImportedPresetIds(
+  profiles: readonly Profile[],
+  idMap: ReadonlyMap<string, string>,
+): Profile[] {
+  if (idMap.size === 0) return [...profiles];
+  return profiles.map((profile) => {
+    const requested = profile.speechPresetId?.trim();
+    if (!requested || requested === SPEECH_PRESET_OFF) return profile;
+    const mapped = idMap.get(requested);
+    if (!mapped || mapped === profile.speechPresetId) return profile;
+    return { ...profile, speechPresetId: mapped };
+  });
 }
 
 export function sanitizeProfileFilename(name: string): string {

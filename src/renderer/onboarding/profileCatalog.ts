@@ -2,9 +2,15 @@ import type { LocalModel } from '../preload.d';
 import type { Profile } from '../types/profile';
 import {
   SETUP_DOWNLOADS_BY_ID,
-  SETUP_PROFILES_BY_ID,
+  SETUP_PRESETS_BY_ID,
   SETUP_PROFILE_MANIFEST,
+  SETUP_PROFILES_BY_ID,
 } from '../../data/setup-profiles';
+import {
+  SPEECH_PRESET_OFF,
+  normalizeSpeechPreset,
+  type SpeechPreset,
+} from '../../shared/speechTypes';
 import {
   getProfileDownloads,
   parseDownloadLink,
@@ -76,6 +82,9 @@ export interface OnboardingProfileSelection {
   professionIds: string[];
   optionIds: string[];
   profiles: Profile[];
+  /** Voice presets the selected profiles name, carried along so finishing
+   *  setup can add them to the speech library before the profiles are used. */
+  presets: SpeechPreset[];
 }
 
 export const ONBOARDING_SELECTION_KEY = 'onboardingProfileSelection';
@@ -274,10 +283,22 @@ export function buildSelection(
     return built;
   });
 
+  const presets: SpeechPreset[] = [];
+  const seenPresetIds = new Set<string>();
+  profiles.forEach((profile) => {
+    const presetId = profile.speechPresetId?.trim();
+    if (!presetId || presetId === SPEECH_PRESET_OFF) return;
+    if (seenPresetIds.has(presetId)) return;
+    seenPresetIds.add(presetId);
+    const preset = SETUP_PRESETS_BY_ID.get(presetId);
+    if (preset) presets.push(preset);
+  });
+
   return {
     professionIds: [...professionIds],
     optionIds: [...optionIds],
     profiles,
+    presets,
   };
 }
 
@@ -296,6 +317,7 @@ export function readOnboardingProfileSelection(): OnboardingProfileSelection | n
       optionIds?: unknown;
       profileIds?: unknown;
       profiles?: unknown;
+      presets?: unknown;
     };
     const optionIds = Array.isArray(parsed.optionIds)
       ? parsed.optionIds
@@ -307,12 +329,18 @@ export function readOnboardingProfileSelection(): OnboardingProfileSelection | n
     ) {
       return null;
     }
+    const presets = Array.isArray(parsed.presets)
+      ? parsed.presets
+          .map(normalizeSpeechPreset)
+          .filter((preset): preset is SpeechPreset => preset !== null)
+      : [];
     return {
       professionIds: parsed.professionIds.filter(
         (id): id is string => typeof id === 'string',
       ),
       optionIds: optionIds.filter((id): id is string => typeof id === 'string'),
       profiles: parsed.profiles as Profile[],
+      presets,
     };
   } catch {
     return null;

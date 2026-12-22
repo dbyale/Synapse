@@ -71,6 +71,35 @@ export function getProfileRepoId(
   return parts.join('/') || undefined;
 }
 
+/** Download links for a speech preset's model and projector. Speech models
+ *  live in the models directory under the same author/repo/filename layout as
+ *  chat models (see SpeechSettingsSection's picker), so the repo id is the
+ *  first two path segments and the projector file is stored under
+ *  `projectors/` locally but at the repository root on HuggingFace. */
+export function getPresetDownloads(preset: {
+  model?: string;
+  projector?: string;
+}): ProfileDownloadLinks {
+  const modelPath = (preset.model ?? '').trim().replace(/\\/g, '/');
+  const parts = modelPath.split('/').filter(Boolean);
+  const downloads: ProfileDownloadLinks = {};
+  if (parts.length < 3) return downloads;
+  const repoId = `${parts[0]}/${parts[1]}`;
+  const modelFilename = parts.slice(2).join('/');
+  if (
+    !isSafeLinkPart(repoId.split('/')[0]) ||
+    !isSafeLinkPart(repoId.split('/')[1])
+  ) {
+    return downloads;
+  }
+  downloads.model = buildHuggingFaceLink(repoId, modelFilename);
+  const projectorFilename = lastPathPart(preset.projector);
+  if (projectorFilename) {
+    downloads.projector = buildHuggingFaceLink(repoId, projectorFilename);
+  }
+  return downloads;
+}
+
 export function getProfileDownloads(
   profile: Pick<
     Profile,

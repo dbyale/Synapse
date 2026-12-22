@@ -10,6 +10,7 @@ import {
   ShieldCog,
   Boxes,
   Mic,
+  Terminal,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -20,6 +21,7 @@ import type {
 import InfoTooltip from '../components/InfoTooltip';
 import BackendSettingsSection from '../components/backend/BackendSettingsSection';
 import SpeechSettingsSection from '../components/speech/SpeechSettingsSection';
+import DeveloperShareSection from '../components/DeveloperShareSection';
 import {
   MODELS_DIR_TOOLTIP,
   RESOURCE_ALLOCATION_TOOLTIP,
@@ -59,8 +61,15 @@ export default function SettingsPage() {
 
   const [showRestartDialog, setShowRestartDialog] = useState(false);
   const [tab, setTab] = useState<
-    'system' | 'chat' | 'security' | 'server' | 'backend' | 'speech'
+    | 'system'
+    | 'chat'
+    | 'security'
+    | 'server'
+    | 'backend'
+    | 'speech'
+    | 'developer'
   >('chat');
+  const isDev = window.electronAPI?.isDev === true;
   const [pythonInfo, setPythonInfo] = useState<PythonInfo | null>(null);
   const [packages, setPackages] = useState<PythonPackagesSnapshot | null>(null);
   const [pythonBusy, setPythonBusy] = useState(false);
@@ -503,6 +512,15 @@ export default function SettingsPage() {
         >
           <Mic size={16} /> Speech
         </button>
+        {isDev && (
+          <button
+            type="button"
+            className={`settings-tab ${tab === 'developer' ? 'settings-tab--active' : ''}`}
+            onClick={() => setTab('developer')}
+          >
+            <Terminal size={16} /> Developer
+          </button>
+        )}
       </div>
 
       {tab === 'system' && (
@@ -1358,6 +1376,10 @@ export default function SettingsPage() {
           setSettings={setSettings}
           triggerSave={triggerSave}
         />
+      )}
+
+      {isDev && tab === 'developer' && (
+        <DeveloperShareSection settings={settings} />
       )}
 
       {showRestartDialog && (

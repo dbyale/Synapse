@@ -1,20 +1,40 @@
 import type { Profile } from '../renderer/types/profile';
 import {
+  applyImportedPresetIds,
+  collectReferencedPresets,
   createSynProfileCollection,
   getImportedProfiles,
   parseSynProfileCollection,
+  resolveImportedSpeechPresets,
   serializeSynProfileCollection,
+  SYNPROFILE_PRESETS_VERSION,
+  SYNPROFILE_VERSION,
 } from '../renderer/utils/synprofile';
+import type { SpeechPreset } from '../shared/speechTypes';
+import { SPEECH_PRESET_OFF } from '../shared/speechTypes';
 import { SETUP_PROFILES, SETUP_PROFILE_MANIFEST } from '../data/setup-profiles';
 import {
   PROFILE_CATEGORIES,
   PROFESSION_CATEGORY_IDS,
   buildProfile,
+  buildSelection,
   getCategoriesForProfessions,
   getDownloadGroups,
   getDownloadKey,
+  readOnboardingProfileSelection,
+  writeOnboardingProfileSelection,
 } from '../renderer/onboarding/profileCatalog';
 import { resolveDownloadSizes } from '../renderer/onboarding/downloadSizes';
+
+const speechPreset: SpeechPreset = {
+  id: 'speech-abc',
+  name: 'Fast dictation',
+  model: 'ggml-org/Qwen3-ASR-0.6B-GGUF/Qwen3-ASR-0.6B-Q8_0.gguf',
+  projector:
+    'ggml-org/Qwen3-ASR-0.6B-GGUF/projectors/mmproj-Qwen3-ASR-0.6B-BF16.gguf',
+  language: 'en',
+  contextSize: 4096,
+};
 
 const baseProfile: Profile = {
   id: 'test-profile',
@@ -160,6 +180,201 @@ describe('synprofile collections', () => {
     const imported = getImportedProfiles(parsed);
     expect(imported[0]).not.toHaveProperty('speechPresetId');
     expect(imported[1]).not.toHaveProperty('speechPresetId');
+  });
+
+  it('exports a preset alongside the profile that names it, bumping to v2', () => {
+    const collection = createSynProfileCollection(
+      [{ ...baseProfile, speechPresetId: speechPreset.id }],
+      { presets: [speechPreset] },
+    );
+
+    expect(collection.version).toBe(SYNPROFILE_PRESETS_VERSION);
+    expect(collection.presets).toHaveLength(1);
+    expect(collection.presets?.[0].preset).toMatchObject({
+      id: speechPreset.id,
+      name: 'Fast dictation',
+      model: speechPreset.model,
+      projector: speechPreset.projector,
+      language: 'en',
+      contextSize: 4096,
+    });
+    expect(collection.presets?.[0].downloads).toEqual({
+      model:
+        'https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf',
+      projector:
+        'https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-BF16.gguf',
+    });
+
+    // A collection without presets stays v1 so older builds can read it.
+    expect(createSynProfileCollection([baseProfile]).version).toBe(
+      SYNPROFILE_VERSION,
+    );
+  });
+
+  it('round-trips a v2 collection with presets and allows a preset-only file', () => {
+    const serialized = serializeSynProfileCollection(
+      [{ ...baseProfile, speechPresetId: speechPreset.id }],
+      { presets: [speechPreset] },
+    );
+    const parsed = parseSynProfileCollection(serialized);
+    expect(parsed.version).toBe(2);
+    expect(parsed.presets?.[0].preset).toEqual(speechPreset);
+    expect(getImportedProfiles(parsed)[0].speechPresetId).toBe('speech-abc');
+
+    const presetOnly = parseSynProfileCollection({
+      format: 'synprofile',
+      version: 2,
+      profiles: [],
+      presets: [{ preset: speechPreset }],
+    });
+    expect(presetOnly.profiles).toEqual([]);
+    expect(presetOnly.presets).toHaveLength(1);
+  });
+
+  it('derives preset model paths from downloads and validates preset records', () => {
+    const parsed = parseSynProfileCollection({
+      format: 'synprofile',
+      version: 2,
+      profiles: [],
+      presets: [
+        {
+          preset: { id: 'p1', name: 'Imported voice' },
+          downloads: {
+            model:
+              'https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf',
+            projector:
+              'https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-BF16.gguf',
+          },
+        },
+      ],
+    });
+    expect(parsed.presets?.[0].preset).toMatchObject({
+      model: 'ggml-org/Qwen3-ASR-0.6B-GGUF/Qwen3-ASR-0.6B-Q8_0.gguf',
+      projector:
+        'ggml-org/Qwen3-ASR-0.6B-GGUF/projectors/mmproj-Qwen3-ASR-0.6B-BF16.gguf',
+    });
+
+    expect(() =>
+      parseSynProfileCollection({
+        format: 'synprofile',
+        version: 2,
+        profiles: [],
+        presets: [
+          {
+            preset: {
+              ...speechPreset,
+              model: '../outside.gguf',
+              projector: undefined,
+            },
+          },
+        ],
+      }),
+    ).toThrow('safe relative path');
+    expect(() =>
+      parseSynProfileCollection({
+        format: 'synprofile',
+        version: 2,
+        profiles: [],
+        presets: [
+          {
+            preset: speechPreset,
+            downloads: {
+              model:
+                'https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf',
+              projector:
+                'https://huggingface.co/other/repo/resolve/main/mmproj.gguf',
+            },
+          },
+        ],
+      }),
+    ).toThrow('same repository');
+    expect(() =>
+      parseSynProfileCollection({
+        format: 'synprofile',
+        version: 2,
+        profiles: [],
+        presets: [
+          {
+            preset: {
+              ...speechPreset,
+              projector: 'other/repo/projectors/mmproj.gguf',
+            },
+          },
+        ],
+      }),
+    ).toThrow('same repository');
+    expect(() =>
+      parseSynProfileCollection({
+        format: 'synprofile',
+        version: 2,
+        profiles: [],
+        presets: [
+          { preset: speechPreset },
+          { preset: { ...speechPreset, name: 'Duplicate id' } },
+        ],
+      }),
+    ).toThrow('Duplicate preset id');
+  });
+
+  it('allocates fresh preset ids on collision and keeps free ones', () => {
+    const existing = {
+      presets: [{ ...speechPreset, id: 'taken', name: 'Fast dictation' }],
+      activePresetId: 'taken',
+    };
+    const resolved = resolveImportedSpeechPresets(
+      [
+        { ...speechPreset, id: 'taken' },
+        { ...speechPreset, id: 'free', name: 'Slow dictation' },
+      ],
+      existing,
+    );
+
+    expect(resolved.presets).toHaveLength(2);
+    expect(resolved.presets[0].id).not.toBe('taken');
+    expect(resolved.idMap.get('taken')).toBe(resolved.presets[0].id);
+    expect(resolved.presets[0].name).toBe('Fast dictation 2');
+    expect(resolved.presets[1].id).toBe('free');
+    expect(resolved.presets[1].name).toBe('Slow dictation');
+    expect(resolved.idMap.get('free')).toBe('free');
+  });
+
+  it('rewrites profile preset references but leaves off and unknown ids', () => {
+    const idMap = new Map([['p1', 'local-1']]);
+    const remapped = applyImportedPresetIds(
+      [
+        { ...baseProfile, id: 'a', speechPresetId: 'p1' },
+        { ...baseProfile, id: 'b', speechPresetId: SPEECH_PRESET_OFF },
+        { ...baseProfile, id: 'c', speechPresetId: 'elsewhere' },
+        { ...baseProfile, id: 'd' },
+      ],
+      idMap,
+    );
+    expect(remapped.map((profile) => profile.speechPresetId)).toEqual([
+      'local-1',
+      SPEECH_PRESET_OFF,
+      'elsewhere',
+      undefined,
+    ]);
+  });
+
+  it('collects only the presets a set of profiles references', () => {
+    const store = {
+      presets: [
+        speechPreset,
+        { ...speechPreset, id: 'unused', name: 'Unused' },
+      ],
+      activePresetId: speechPreset.id,
+    };
+    expect(
+      collectReferencedPresets(
+        [
+          { ...baseProfile, speechPresetId: speechPreset.id },
+          { ...baseProfile, id: 'off', speechPresetId: SPEECH_PRESET_OFF },
+        ],
+        store,
+      ).map((preset) => preset.id),
+    ).toEqual([speechPreset.id]);
+    expect(collectReferencedPresets([baseProfile], undefined)).toEqual([]);
   });
 
   it('rejects unsupported formats, empty collections, and unsafe paths', () => {
@@ -416,6 +631,23 @@ describe('bundled setup profiles', () => {
 
     expect(prompts.every((prompt) => prompt.length > 0)).toBe(true);
     expect(new Set(prompts).size).toBe(prompts.length);
+  });
+
+  it('round-trips a selection and its voice presets through storage', () => {
+    const selection = buildSelection([], ['general-chatbot-fast']);
+    expect(selection.presets).toEqual([]);
+    const withPreset = {
+      ...selection,
+      profiles: selection.profiles.map((profile) => ({
+        ...profile,
+        speechPresetId: speechPreset.id,
+      })),
+      presets: [speechPreset],
+    };
+    writeOnboardingProfileSelection(withPreset);
+    const read = readOnboardingProfileSelection();
+    expect(read?.profiles[0].speechPresetId).toBe(speechPreset.id);
+    expect(read?.presets).toEqual([speechPreset]);
   });
 });
 
