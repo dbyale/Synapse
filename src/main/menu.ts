@@ -14,8 +14,8 @@ interface DarwinMenuItemConstructorOptions extends MenuItemConstructorOptions {
 export interface MenuEditState {
   canCopy: boolean;
   canCut: boolean;
-  canPaste: boolean;
   canDelete: boolean;
+  canPaste: boolean;
 }
 
 export default class MenuBuilder {
@@ -60,6 +60,56 @@ export default class MenuBuilder {
     set('edit-cut', state.canCut);
     set('edit-paste', state.canPaste);
     set('edit-delete', state.canDelete);
+  }
+
+  /**
+   * Shows the application menu as a native popup in the top-left corner,
+   * where the old menu bar used to appear. Frameless windows never get a
+   * native menu bar (Electron skips creating it when the window has no
+   * frame), so this is how Alt keeps the menu reachable.
+   */
+  popupMenu(): void {
+    if (!this.menu || this.mainWindow.isDestroyed()) return;
+    this.menu.popup({
+      window: this.mainWindow,
+      x: 0,
+      y: 0,
+    });
+  }
+
+  /**
+   * Restores the native "tap Alt to open the menu bar" gesture on frameless
+   * Windows windows. RootView only toggles its menu bar when one exists, and
+   * for frameless windows none is created, so the key has to be handled here.
+   */
+  setupFramelessAltMenu(): void {
+    let altPressed = false;
+    this.mainWindow.webContents.on('before-input-event', (_event, input) => {
+      // `input.key === 'Alt'` deliberately excludes AltGr (`AltGraph`), which
+      // shares the right Alt key on Windows and must reach the renderer.
+      const isAlt = input.key === 'Alt';
+      if (input.type === 'keyDown') {
+        if (isAlt && !input.shift && !input.control && !input.meta) {
+          // Auto-repeat while holding Alt is still a single Alt tap.
+          if (!input.isAutoRepeat) altPressed = true;
+        } else {
+          // Any other key turns the gesture into a chord (Alt+Tab, Alt+F4,
+          // AltGr+key, ...), which should not open the menu on release.
+          altPressed = false;
+        }
+        return;
+      }
+      // Do not cancel any of these events: on Windows, preventing a bare Alt
+      // keyDown in before-input-event swallows the matching keyUp, which used
+      // to make this whole gesture dead.
+      if (input.type === 'keyUp' && isAlt && altPressed) {
+        altPressed = false;
+        this.popupMenu();
+      }
+    });
+    this.mainWindow.on('blur', () => {
+      altPressed = false;
+    });
   }
 
   setupContextMenu(): void {

@@ -75,6 +75,8 @@ const createWindow = async () => {
     return path.join(RESOURCES_PATH, ...paths);
   };
 
+  const isFrameless = process.platform === 'win32';
+
   mainWindow = new BrowserWindow({
     show: false,
     width: 1408,
@@ -84,7 +86,7 @@ const createWindow = async () => {
     // frame there and let the renderer's WindowControls component provide
     // minimize/maximize/close on our themed top bar. macOS keeps its traffic
     // lights; Linux keeps the WM-drawn frame.
-    ...(process.platform === 'win32' ? { frame: false } : {}),
+    ...(isFrameless ? { frame: false } : {}),
     autoHideMenuBar: true,
     webPreferences: {
       preload: app.isPackaged
@@ -112,6 +114,9 @@ const createWindow = async () => {
 
   const menuBuilder = new MenuBuilder(mainWindow);
   menuBuilder.buildMenu();
+  if (isFrameless) {
+    menuBuilder.setupFramelessAltMenu();
+  }
 
   ipcMain.on('menu:edit-state', (_event, state: MenuEditState) => {
     menuBuilder.updateEditItemState(state);
