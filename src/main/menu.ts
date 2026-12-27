@@ -328,6 +328,19 @@ export default class MenuBuilder {
             this.mainWindow.webContents.send('onboarding:cancel');
           },
         },
+        { type: 'separator' },
+        {
+          // Compiles llama.cpp from source on this machine and installs it as
+          // a backend. The renderer owns the whole experience; the menu only
+          // opens it. Deliberately dev-only for now: the same entry will land
+          // in the backend picker for platforms upstream no longer builds for
+          // (Intel Macs, distros without prebuilt targets) once it has road
+          // mileage.
+          label: 'Compile llama.cpp…',
+          click: () => {
+            this.mainWindow.webContents.send('developer:compile-backend');
+          },
+        },
       ],
     };
   }

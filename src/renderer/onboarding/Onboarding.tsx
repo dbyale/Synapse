@@ -12,6 +12,7 @@ import ProfileSelectionPage from './ProfileSelectionPage';
 import ModelDownloadPage from './ModelDownloadPage';
 import FinalInstallPage from './FinalInstallPage';
 import DownloadManager from '../components/DownloadManager';
+import CompileTopBarIcon from '../components/CompileTopBarIcon';
 import {
   buildSelection,
   clearOnboardingProfileSelection,
@@ -156,6 +157,17 @@ export default function Onboarding() {
   useEffect(() => {
     const unsubscribe = window.electronAPI.onCancelOnboarding(closeOnboarding);
     return unsubscribe;
+  }, [closeOnboarding]);
+
+  // A page that navigates the app elsewhere — the compile modal's "Backend
+  // settings" escape — closes the wizard with it: onboarding is an overlay,
+  // and nothing else gives it a way out from mid-page. (The done screen's
+  // Finish button is not one of these: it just closes the modal and leaves
+  // the wizard where it was.)
+  useEffect(() => {
+    const leave = () => closeOnboarding();
+    window.addEventListener('onboarding:leave', leave);
+    return () => window.removeEventListener('onboarding:leave', leave);
   }, [closeOnboarding]);
 
   const navigate = useCallback((target: Step) => {
@@ -397,6 +409,11 @@ export default function Onboarding() {
         className="onb-topbar-actions"
         style={frameless ? { right: 18 + 138 } : undefined}
       >
+        {/* The app top bar — and with it the compile hammer — sits behind
+            this overlay, so a compile started from the wizard would have no
+            visible marker. The overlay carries its own copy, exactly like
+            it carries its own DownloadManager. */}
+        <CompileTopBarIcon />
         <DownloadManager />
       </div>
 

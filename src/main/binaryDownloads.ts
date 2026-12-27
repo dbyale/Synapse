@@ -113,7 +113,9 @@ function formatBytes(bytes: number): string {
 // a reinstall does. Owned here rather than in the IPC layer so no install path
 // can complete without it: backends are also installed through the model
 // download handlers, which route binary ids back into startBinaryDownload.
-function backendsChanged(): void {
+// Exported so the from-source compile (backendCompile.ts) shares the rule: its
+// install is exactly as much of a change to the backend inventory as a swap.
+export function backendsChanged(): void {
   invalidateBackendProbeCaches();
   try {
     BrowserWindow.getAllWindows().forEach((win) => {

@@ -14,6 +14,7 @@ import {
 import ConfirmDialog from '../components/ConfirmDialog';
 import BackendCard, { groupBackends } from '../components/backend/backendCard';
 import type { BackendCardActions } from '../components/backend/backendCard';
+import CompileBackendEntry from '../components/backend/CompileBackendEntry';
 import { useBackendInstalls } from '../components/backend/useBackendInstalls';
 import type {
   BackendDownload,
@@ -40,6 +41,12 @@ export default function BackendSetupPage({
   const [customBinaries, setCustomBinaries] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [othersOpen, setOthersOpen] = useState(false);
+  // Has the user looked at the full backend menu at least once? When no
+  // prebuilt binary fits the machine, that look is required before the page
+  // lets them walk on — the compile option lives there, and silently
+  // continuing with a custom binary past a machine Synapse cannot serve
+  // would hide it.
+  const [backendMenuSeen, setBackendMenuSeen] = useState(false);
   const [pendingUninstall, setPendingUninstall] = useState<{
     download: BackendDownload;
     installed?: InstalledBackend;
@@ -162,6 +169,20 @@ export default function BackendSetupPage({
     ...groups.other,
   ];
 
+  // Nothing this Synapse offers matches the detected hardware: no download
+  // is recommended and none sits in the plain "Available" group either.
+  const noCompatibleBackend =
+    !!info && recommended.length === 0 && groups.compatible.length === 0;
+  // The full-menu toggle only renders inside the Optional section, so the
+  // gate is only meaningful when that section exists. Without it the
+  // compile card is the option to open — the gate must never demand a card
+  // that was never rendered.
+  const backendMenuToggle =
+    (others.length > 0 || !!custom) && allBackends.length > 0;
+  const markMenuSeen = () => {
+    if (!backendMenuToggle) setBackendMenuSeen(true);
+  };
+
   // An install this build has no download entry for (an older target name, or a
   // build that was copied in) would otherwise be invisible here, and so
   // impossible to remove during onboarding. Offered installs already show up
@@ -178,10 +199,16 @@ export default function BackendSetupPage({
     [...recommended, ...others].some(
       (download) => !!stateFor(download.id).status,
     );
-  const canContinue = !!info && (startedAny || customBinaries.length > 0);
+  const mustSeeMenu = noCompatibleBackend && !backendMenuSeen;
+  const canContinue =
+    !!info && (startedAny || customBinaries.length > 0) && !mustSeeMenu;
   const continueReason = (() => {
     if (!info) return 'Detecting system hardware — please wait…';
     if (saving) return 'Saving configuration…';
+    if (mustSeeMenu)
+      return backendMenuToggle
+        ? 'No prebuilt backend fits this machine — open All Backends to see every option, including compiling one.'
+        : 'No prebuilt backend fits this machine — open Compile llama.cpp to see how Synapse would build one.';
     if (!startedAny && customBinaries.length === 0)
       return 'Download at least one backend or add a custom binary to continue.';
     return null;
@@ -260,6 +287,37 @@ export default function BackendSetupPage({
               </span>
             </div>
           )}
+
+          {/* Compiling is always on the menu — prebuilt binaries cover most
+              machines, but this is the option for the ones they miss. */}
+          <div className="onb-backend-cards onb-backend-compile-entry onb-rise onb-delay-3">
+            <CompileBackendEntry onOpened={markMenuSeen} />
+          </div>
+
+          {/* What is already on this machine belongs beside the option that
+              adds to it: every build Synapse does not offer a download for —
+              an older target, one copied in, or one compiled here, renamed —
+              lives in this list. The right column stays the catalogue of what
+              can still be fetched. */}
+          {unmanagedInstalls.length > 0 && (
+            <div className="onb-backend-section onb-rise onb-delay-3">
+              <p className="onb-professions-hint">Installed on this machine</p>
+              <div className="onb-backend-cards">
+                {unmanagedInstalls.map((view) => (
+                  <BackendCard
+                    key={view.download.folder}
+                    view={view}
+                    actions={actions}
+                  />
+                ))}
+              </div>
+              <p className="onb-backend-path-hint">
+                Builds this Synapse does not offer — an older target, one you
+                copied in, or one Synapse compiled here. Rename or remove them
+                from the card.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="onb-backend-right">
@@ -293,27 +351,6 @@ export default function BackendSetupPage({
                 </p>
               </div>
 
-              {unmanagedInstalls.length > 0 && (
-                <div className="onb-backend-section onb-rise onb-delay-1">
-                  <p className="onb-professions-hint">
-                    Installed on this machine
-                  </p>
-                  <div className="onb-backend-cards">
-                    {unmanagedInstalls.map((view) => (
-                      <BackendCard
-                        key={view.download.folder}
-                        view={view}
-                        actions={actions}
-                      />
-                    ))}
-                  </div>
-                  <p className="onb-backend-path-hint">
-                    Builds this Synapse does not offer — an older target, or one
-                    you copied in yourself. Reinstall or remove them here.
-                  </p>
-                </div>
-              )}
-
               <div className="onb-backend-section onb-rise onb-delay-2">
                 <p className="onb-professions-hint">Recommended</p>
                 <div className="onb-backend-cards">
@@ -324,6 +361,18 @@ export default function BackendSetupPage({
                       actions={actions}
                     />
                   ))}
+                  {recommended.length === 0 && (
+                    <>
+                      <CompileBackendEntry
+                        recommended
+                        onOpened={markMenuSeen}
+                      />
+                      <p className="onb-backend-path-hint">
+                        No prebuilt binary matches this machine. Compiling
+                        builds exactly the backends its hardware has.
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
               {(others.length > 0 || custom) && (
@@ -390,7 +439,10 @@ export default function BackendSetupPage({
                         <button
                           type="button"
                           className="onb-backend-other-toggle"
-                          onClick={() => setOthersOpen(true)}
+                          onClick={() => {
+                            setOthersOpen(true);
+                            setBackendMenuSeen(true);
+                          }}
                         >
                           <span className="onb-backend-card-icon">
                             <PackageOpen size={22} strokeWidth={2} />

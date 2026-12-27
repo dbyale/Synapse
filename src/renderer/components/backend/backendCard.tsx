@@ -1,7 +1,14 @@
-import type { ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import {
   Apple,
   ArrowUpCircle,
+  Check,
   Cpu,
   Download,
   FileCode,
@@ -9,11 +16,13 @@ import {
   HardDrive,
   Loader2,
   Microchip,
+  Pencil,
   RotateCw,
   Smartphone,
   Sparkles,
   Trash2,
   TriangleAlert,
+  X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ReactComponent as NvidiaLogo } from '../../../../assets/logos/nvidia.svg';
@@ -205,7 +214,19 @@ export interface BackendCardActions {
     download: BackendDownload,
     installed: InstalledBackend,
   ) => void;
+  /** Offered only for compiled installs — see COMPILED_FOLDER_PATTERN. */
+  onRename?: (
+    download: BackendDownload,
+    installed: InstalledBackend,
+    label: string,
+  ) => void;
 }
+
+// A compiled install folder: source-<ref>, plus the -2 / -3 slots a ref gets
+// when it is recompiled beside its first build. Only these have a renameable
+// label (the marker record Synapse owns); downloaded targets keep their
+// official names.
+export const COMPILED_FOLDER_PATTERN = /^source-[A-Za-z0-9._-]+(-\d+)?$/;
 
 export interface BackendCardProps {
   view: BackendCardView;
@@ -260,7 +281,18 @@ export default function BackendCard({
     totalBytes,
     error,
   } = view;
-  const { onDownload, onUninstall, onReinstall } = actions;
+  const { onDownload, onUninstall, onReinstall, onRename } = actions;
+  // Inline rename, only ever for a compiled install: the pencil opens an
+  // editor over the card title, Enter/check commits, Escape cancels. The
+  // folder never changes — only the label Synapse owns.
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    // autofocus would fight the page on every render; opening the editor
+    // once is the moment the caret is wanted.
+    if (renaming) renameInputRef.current?.focus();
+  }, [renaming]);
   const isExtracting = status === 'extracting';
   // Downloading and unpacking share one slot on the card, and neither stage can
   // be re-triggered while it is running.
@@ -272,6 +304,23 @@ export default function BackendCard({
   const isStale = !!installed && !installed.exists;
   const isInstalled = present || isStale || status === 'completed';
   const isIncomplete = present && !installed?.hasServer;
+  // Renaming is offered only for a compiled install that is on disk: its
+  // folder name is Synapse's own (source-<ref>[-N]), and the label beside it
+  // is a record we own. Downloaded targets keep their official names.
+  const canRename =
+    !!onRename &&
+    present &&
+    !!installed &&
+    COMPILED_FOLDER_PATTERN.test(installed.folder);
+  const commitRename = (e: FormEvent) => {
+    e.preventDefault();
+    if (!installed || !onRename) return;
+    const trimmed = renameValue.trim();
+    if (trimmed && trimmed !== download.label) {
+      onRename(download, installed, trimmed);
+    }
+    setRenaming(false);
+  };
   const hasUpdate = !!installed && installed.updateState === 'update-available';
   const canUpdate =
     hasUpdate &&
@@ -312,7 +361,56 @@ export default function BackendCard({
       </span>
       <span className="onb-backend-card-body">
         <span className="onb-backend-card-title-row">
-          <span className="onb-backend-card-title">{download.label}</span>
+          {canRename && renaming ? (
+            <form className="onb-backend-rename-form" onSubmit={commitRename}>
+              <input
+                className="onb-backend-rename-input"
+                type="text"
+                ref={renameInputRef}
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRenaming(false);
+                }}
+                aria-label={`New name for ${download.label}`}
+              />
+              <button
+                type="submit"
+                className="onb-backend-download"
+                title={`Rename ${download.label}`}
+                aria-label={`Rename ${download.label}`}
+              >
+                <Check size={16} strokeWidth={2.4} />
+              </button>
+              <button
+                type="button"
+                className="onb-backend-download"
+                title={`Keep the name ${download.label}`}
+                aria-label={`Cancel renaming ${download.label}`}
+                onClick={() => setRenaming(false)}
+              >
+                <X size={16} strokeWidth={2.4} />
+              </button>
+            </form>
+          ) : (
+            <>
+              <span className="onb-backend-card-title">{download.label}</span>
+              {canRename && (
+                <button
+                  type="button"
+                  className="onb-backend-rename-pencil"
+                  title={`Rename ${download.label}`}
+                  aria-label={`Rename ${download.label}`}
+                  onClick={() => {
+                    setRenameValue(download.label);
+                    setRenaming(true);
+                  }}
+                >
+                  <Pencil size={13} strokeWidth={2.2} />
+                </button>
+              )}
+            </>
+          )}
           {download.recommended && (
             <span className="onb-backend-recommended">Recommended</span>
           )}

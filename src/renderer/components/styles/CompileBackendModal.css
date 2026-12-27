@@ -1,0 +1,389 @@
+/* From-source backend compile popup. The chrome (overlay, dialog, header)
+   follows McpServerModal; the *content* borrows the onboarding wizard's
+   language — onb-professions-title/text/note for the copy, onb-continue for
+   the one primary button, onb-download-bar for tool progress,
+   onb-backend-error for failures — so the flow reads like setup did. Only
+   the pieces with no onboarding equivalent are defined here. */
+
+/* Portalled to document.body by the component, so this layer is a direct
+   child of the page: z-index here competes with the app's own surfaces, and
+   2000 keeps it above onboarding (1000) and the frameless caption buttons
+   (1300) the way the other app modals do. */
+.cbm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  padding: 24px;
+}
+
+.cbm-dialog {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 720px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+}
+
+/* ── Header ───────────────────────────────────────────────────── */
+
+/* The header doubles as the drag handle: grab it and the whole dialog moves
+   around the window (the modal keeps no pointer focus of its own, and the
+   touch-action keeps touch/pen drags from being read as page scrolls). */
+.cbm-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.cbm-header:active {
+  cursor: grabbing;
+}
+
+.cbm-header-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.cbm-header-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cbm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cbm-subtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cbm-close {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+}
+
+.cbm-close:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+/* ── Body: onboarding-style vertical flow ─────────────────────── */
+
+.cbm-body {
+  padding: 24px 28px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cbm-body .onb-professions-title {
+  font-size: 22px;
+}
+
+.cbm-body code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* ── Footer: the single Continue, like onb-professions-footer ── */
+
+.cbm-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.cbm-cancel-link {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  text-decoration: underline;
+}
+
+.cbm-cancel-link:hover {
+  color: #f38ba8;
+}
+
+/* ── Tool rows ───────────────────────────────────────────────────
+   Both screens reuse the onboarding card language: onb-backend-cards /
+   onb-backend-card / onb-backend-card-icon (the accent icon chip:
+   Download for what Continue will fetch, Loader2 while it works, Check
+   when it is in place) and onb-backend-card-sublabel for the plain-language
+   promise under the name. Only the version pill lives here. */
+
+.cbm-tool-version {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ── Install progress rows (tools screen) ─────────────────────── */
+
+.cbm-install-card {
+  align-items: flex-start;
+}
+
+.cbm-install-card .onb-backend-card-body {
+  gap: 8px;
+}
+
+.cbm-install-card .cbm-install-retry {
+  margin-left: auto;
+}
+
+.cbm-fallback {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.cbm-install-retry {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cbm-install-retry:hover {
+  color: var(--accent);
+  border-color: rgba(137, 180, 250, 0.45);
+}
+
+.cbm-install-retry:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── Compile options (checkboxes, advanced, log) ──────────────── */
+
+.cbm-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cbm-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cbm-check input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.cbm-check strong {
+  color: var(--text-primary);
+}
+
+/* CUDA's extra knobs sit indented under the CUDA row — they only appear
+   when CUDA itself is checked, and the indent says so. */
+.cbm-check--sub {
+  margin-left: 26px;
+}
+
+/* ── CMake command preview / flag editor (advanced block) ─────── */
+
+.cbm-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cbm-flags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.cbm-flags-edit {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 10px;
+}
+
+.cbm-flags-edit:hover {
+  color: var(--accent);
+  border-color: rgba(137, 180, 250, 0.45);
+}
+
+.cbm-flags-text {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 7px 10px;
+  resize: vertical;
+}
+
+.cbm-flags-hint {
+  font-style: normal;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.cbm-disclose {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 2px 0;
+  text-align: left;
+}
+
+.cbm-disclose:hover {
+  color: var(--text-primary);
+}
+
+.cbm-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: 12px;
+}
+
+.cbm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.cbm-field input {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: var(--font-mono, monospace);
+}
+
+.cbm-field em {
+  font-style: normal;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* The done screen's binary name is prose, not a command line. */
+.cbm-field--done input {
+  font-family: inherit;
+  font-size: 14px;
+}
+
+/* …while its folder name is a path segment, so it keeps the modal's monospace
+   input style and only loosens the size to match the name box. */
+.cbm-field--folder input {
+  font-size: 13.5px;
+}
+
+.cbm-field--folder em code {
+  font-family: var(--font-mono, monospace);
+  color: var(--text-primary);
+}
+
+.cbm-command {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.cbm-log {
+  margin: 0;
+  background: #11111b;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: #cdd6f4;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  overflow: auto;
+  flex: 1;
+  min-height: 200px;
+  max-height: 340px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cbm-log--tail {
+  flex: none;
+  max-height: 220px;
+}
+
+.cbm-log-err {
+  color: #f38ba8;
+}

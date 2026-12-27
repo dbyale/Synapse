@@ -12,14 +12,17 @@ const ASSETS_BIN = path.join(__dirname, '../../assets/bin');
 // tags carry no binaries — the mapping lives in a nightly-tag.txt file attached
 // to the semver *release* (not its tree). For reference, v0.6.0 -> b11429,
 // v0.7.0 -> b11669, v0.8.0 -> b11960, v0.9.0 -> b12110, v1.0.0 -> b12359,
-// v1.1.0 -> b12774.
+// v1.1.0 -> b12774, v1.2.0 -> b13368.
 // v1.0.0 also renamed the CUDA targets: 13.4 -> 13.5, so the folder names below
-// changed with it. v1.1.0 renamed nothing: the asset names below are the same
+// changed with it. v1.1.0 renamed nothing: the asset names below were the same
 // list b12359 published, which src/__tests__/llamaAssetsSnapshot.test.ts checks
 // against a snapshot of the pin.
+// v1.2.0 dropped the macOS x64 build entirely: upstream stopped shipping
+// binaries for Intel Macs, so macos-x64 left both this list and the picker's
+// offered targets. Intel Macs keep whatever they already have; a from-source
+// build is the upgrade path (Developer ▸ Compile llama.cpp).
 const TARGETS: [string, string][] = [
   [`llama-${LLAMA_VERSION}-bin-macos-arm64.tar.gz`, 'macos-arm64'],
-  [`llama-${LLAMA_VERSION}-bin-macos-x64.tar.gz`, 'macos-x64'],
   [`llama-${LLAMA_VERSION}-bin-win-cuda-12.4-x64.zip`, 'win-cuda-12.4-x64'],
   [`llama-${LLAMA_VERSION}-bin-win-cuda-13.5-x64.zip`, 'win-cuda-13.5-x64'],
   [`llama-${LLAMA_VERSION}-bin-win-vulkan-x64.zip`, 'win-vulkan-x64'],

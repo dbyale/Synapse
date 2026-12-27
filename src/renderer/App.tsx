@@ -1,21 +1,66 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import './App.css';
-import { MemoryRouter as Router, Routes, Route } from 'react-router';
+import {
+  MemoryRouter as Router,
+  Routes,
+  Route,
+  useNavigate,
+} from 'react-router';
 import Layout from './components/Layout';
 import ModelsPage from './pages/ModelsPage';
 import SettingsPage from './pages/SettingsPage';
 import ProfilesPage from './pages/ProfilesPage';
 import WorkflowsPage from './pages/WorkflowPage';
 import ExtensionsPage from './pages/ExtensionsPage';
+import CompileBackendModal from './components/CompileBackendModal';
 import {
   fetchExtensionData,
   invalidateCache as invalidateExtensionCache,
 } from './utils/extensionData';
 import { subscribeMcpServers } from './utils/mcpServers';
+import { setAppNavigate } from './utils/appNavigate';
 import Onboarding from './onboarding/Onboarding';
 import WindowControls from './components/WindowControls';
 
+// Publishes the router's navigate() to shared surfaces that stay
+// router-free on purpose (see utils/appNavigate) — currently the compile
+// card under Settings and onboarding.
+function RouteBridge() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    setAppNavigate(navigate);
+    return () => setAppNavigate(null);
+  }, [navigate]);
+  return null;
+}
+
+// Rendered inside the Router so the modal's "Backend settings" button can
+// hand navigation to the app's own history. The modal stays router-free —
+// which is also what lets it be tested without one.
+function CompileBackendPanel({ onClose }: { onClose: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <CompileBackendModal
+      onClose={onClose}
+      onOpenSettings={() => {
+        onClose();
+        navigate('/settings');
+      }}
+    />
+  );
+}
+
 export default function App() {
+  // Developer ▸ Compile llama.cpp opens the modal from anywhere: the main
+  // process menu owns the entry (dev-only), the renderer only listens. The
+  // compile pipeline lives in the main process, so closing this unmounts the
+  // view, not the build — reopening replays state and log tail.
+  const [compileOpen, setCompileOpen] = useState(false);
+  useEffect(() => {
+    if (!window.electronAPI.isDev) return undefined;
+    return window.electronAPI.onCompileBackend(() => setCompileOpen(true));
+  }, []);
+
   useEffect(() => {
     fetchExtensionData();
     // A connected MCP server contributes its tools through the extension
@@ -98,6 +143,7 @@ export default function App() {
   return (
     <>
       <Router>
+        <RouteBridge />
         <Routes>
           <Route path="/" element={<Layout />}>
             <Route index element={<div />} />
@@ -110,6 +156,9 @@ export default function App() {
           </Route>
         </Routes>
         <Onboarding />
+        {compileOpen && (
+          <CompileBackendPanel onClose={() => setCompileOpen(false)} />
+        )}
       </Router>
       {window.electronAPI.isFrameless && <WindowControls />}
     </>

@@ -267,8 +267,18 @@ export function useBackendInstalls(
       onReinstall: (download, installed) => {
         reinstall(download, installed).catch(() => false);
       },
+      // Compiled installs carry a label Synapse owns (marker + settings
+      // record), so the card may offer a rename for them. It is label-only:
+      // the folder never moves and any chat using this llama-server keeps
+      // working. The backends:changed event repaints the list afterwards.
+      onRename: (download, installed, label) => {
+        window.electronAPI
+          .renameBackendLabel(installed.folder, label)
+          .then(() => refresh())
+          .catch(() => setActionError(`Could not rename ${download.label}.`));
+      },
     }),
-    [install, removeInstall, reinstall],
+    [install, removeInstall, reinstall, refresh],
   );
 
   return {

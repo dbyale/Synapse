@@ -283,6 +283,107 @@ export interface InstalledBackends {
   backends: InstalledBackend[];
 }
 
+// ── From-source backend compile (Developer ▸ Compile llama.cpp) ──
+// The toolchain probe: what the machine has, and what the modal will do about
+// what it does not. `blurb` is the modal's "why this is needed" text and
+// `elevationRequired` is the administrator-prompt flag shown before anything
+// runs — both live in shared/toolchain.ts so the strings tests assert and the
+// strings users read are one source.
+export interface ToolProbe {
+  id: 'cmake' | 'compiler' | 'vulkan' | 'cuda';
+  name: string;
+  found: boolean;
+  version: string | null;
+  /** Found, but older than llama.cpp can configure with. */
+  tooOld?: boolean;
+  blurb: string;
+  elevationRequired: boolean;
+  /** Rough install size in MB, for the pre-download summary. */
+  installSizeMB?: number;
+  /** Where it was found (managed path, PATH, installer path…). */
+  source: string;
+  /** Shown when the automated install is not the only (or working) way. */
+  fallbackCommand?: string;
+}
+
+export interface ToolchainProbe {
+  platform: string;
+  arch: string;
+  // GPU toolkits are rows here too (vulkan/cuda) when the platform can build
+  // them — the checkbox availability and the install queue read the same rows.
+  tools: ToolProbe[];
+}
+
+export type ToolProgressPhase =
+  | 'downloading'
+  | 'extracting'
+  | 'verifying'
+  | 'elevated'
+  | 'done'
+  | 'failed';
+
+export interface ToolProgressEvent {
+  id: 'cmake' | 'compiler' | 'vulkan' | 'cuda';
+  phase: ToolProgressPhase;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  message?: string;
+}
+
+export type CompileStage =
+  | 'idle'
+  | 'source'
+  | 'configure'
+  | 'build'
+  | 'install'
+  | 'done'
+  | 'failed'
+  | 'cancelled';
+
+export interface CompileOptions {
+  ref: string;
+  vulkan: boolean;
+  cuda: boolean;
+  /** -DGGML_CUDA_FA_QUANTS=all: attention kernels for every cache quant. */
+  cudaFaQuants: boolean;
+  /** -DGGML_NATIVE=OFF: run on any NVIDIA GPU, not just this machine's. */
+  cudaAllGpus: boolean;
+  /** Edited flag line replacing the generated -D list; null = defaults. */
+  flagsText?: string | null;
+  /** Keep the source checkout + build tree after a successful install.
+   *  Absent/false: they are removed once the binaries are installed. */
+  keepSource?: boolean;
+}
+
+export interface CompileLogEvent {
+  line: string;
+  stream: 'out' | 'err';
+}
+
+export interface CompileState {
+  stage: CompileStage;
+  ref: string;
+  startedAt: number;
+  error?: string;
+  vulkan: boolean;
+  cuda: boolean;
+  /** Folder the finished build lives in — set once the run is done. */
+  folder?: string;
+  /** Tail of the log, replayed for a modal that opens mid-compile. */
+  log?: CompileLogEvent[];
+}
+
+/**
+ * Answer to moving a finished compile's install folder: the folder the build
+ * really lives in afterwards (unchanged when the move was refused), whether
+ * files moved, and what to tell the user when they did not.
+ */
+export interface CompileFolderResult {
+  folder: string;
+  renamed: boolean;
+  error?: string;
+}
+
 export interface PythonRuntime {
   available: boolean;
   binary: string | null;
@@ -476,7 +577,39 @@ declare global {
       uninstallBackendFolder: (
         folder: string,
       ) => Promise<{ success: boolean; error?: string }>;
+      /** Relabel a compiled install (record + marker); the folder never moves. */
+      renameBackendLabel: (folder: string, label: string) => Promise<boolean>;
       onBackendsChanged: (callback: () => void) => () => void;
+
+      // ── From-source backend compile ──
+      // Dev-menu entry point: the menu click arrives as an event, the modal
+      // owns everything after it.
+      onCompileBackend: (callback: () => void) => () => void;
+      toolchainProbe: () => Promise<ToolchainProbe>;
+      toolchainInstall: (
+        id: 'cmake' | 'compiler' | 'vulkan' | 'cuda',
+      ) => Promise<void>;
+      toolchainCancel: () => Promise<boolean>;
+      onToolchainProgress: (
+        callback: (event: ToolProgressEvent) => void,
+      ) => () => void;
+      /** Exact configure command for these options (argv, for preview/edit). */
+      compilePreview: (options: CompileOptions) => Promise<string[]>;
+      compileStart: (options: CompileOptions) => Promise<CompileState>;
+      compileCancel: () => Promise<boolean>;
+      compileState: () => Promise<CompileState | null>;
+      /** Renames the last installed compiled backend (label + marker). */
+      compileSetName: (name: string) => Promise<boolean>;
+      /**
+       * Move the finished compile's install folder to a new name. The folder
+       * is a path segment, so main sanitizes the text and answers with the
+       * folder actually in use — plus why, when the move was refused.
+       */
+      compileSetFolder: (folder: string) => Promise<CompileFolderResult>;
+      /** Drops a finished compile run so the modal reopens blank. */
+      compileReset: () => Promise<boolean>;
+      onCompileState: (callback: (state: CompileState) => void) => () => void;
+      onCompileLog: (callback: (event: CompileLogEvent) => void) => () => void;
       chatMemoryUsage: () => Promise<{
         modelVramUsage: number;
         contextVramUsage: number;

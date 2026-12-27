@@ -310,10 +310,10 @@ const OTHER_TARGETS: OtherTarget[] = [
     requires: 'qualcomm',
   },
   {
-    id: 'win-openvino-2026.4.1-x64',
+    id: 'win-openvino-2026.5.1-x64',
     label: 'OpenVINO (Windows x64)',
     icon: 'openvino',
-    target: 'win-openvino-2026.4.1-x64',
+    target: 'win-openvino-2026.5.1-x64',
     ext: 'zip',
     runtime: 'x64',
     os: 'win',
@@ -386,10 +386,10 @@ const OTHER_TARGETS: OtherTarget[] = [
     os: 'linux',
   },
   {
-    id: 'ubuntu-openvino-2026.4.1-x64',
+    id: 'ubuntu-openvino-2026.5.1-x64',
     label: 'OpenVINO (Ubuntu x64)',
     icon: 'openvino',
-    target: 'ubuntu-openvino-2026.4.1-x64',
+    target: 'ubuntu-openvino-2026.5.1-x64',
     ext: 'tar.gz',
     runtime: 'x64',
     os: 'linux',
@@ -426,20 +426,15 @@ const OTHER_TARGETS: OtherTarget[] = [
     requires: 'intel-gpu',
   },
   // macOS
+  // macos-x64 is intentionally absent: llama.cpp v1.2.0 (pin b13368) stopped
+  // publishing Intel Mac binaries. Older Intel Mac installs stay visible through
+  // the on-disk folder path (getTargetLabel), and the darwin-x64 branch below
+  // tells the user what happened instead of offering a 404.
   {
     id: 'macos-arm64',
     label: 'Apple Silicon (Metal arm64)',
     icon: 'apple',
     target: 'macos-arm64',
-    ext: 'tar.gz',
-    runtime: 'metal',
-    os: 'macos',
-  },
-  {
-    id: 'macos-x64',
-    label: 'Apple Intel (Metal x64)',
-    icon: 'apple',
-    target: 'macos-x64',
     ext: 'tar.gz',
     runtime: 'metal',
     os: 'macos',
@@ -619,18 +614,17 @@ export async function getBackendInfo(): Promise<BackendInfo> {
         ),
       );
     } else {
-      recommended.push(
-        buildDownload(
-          'macos-x64',
-          'Intel (Metal) (x64)',
-          'apple',
-          'macos-x64',
-          'tar.gz',
-          {
-            sublabel: 'GPU + CPU',
-            recommended: true,
-          },
-        ),
+      // llama.cpp v1.2.0 dropped macOS x64 releases: there is no prebuilt
+      // Intel Mac backend to offer at this pin. An already-installed
+      // macos-x64 folder keeps working (it is inventory, not a download);
+      // the only forward path is the from-source build (Developer ▸ Compile
+      // llama.cpp), so say what happened and what the options are.
+      warnings.push(
+        'llama.cpp no longer publishes prebuilt binaries for Intel Macs, so ' +
+          'this version of Synapse cannot download a backend for this system. ' +
+          'An Intel Mac backend installed by an older Synapse still works; to ' +
+          'get a current one, build llama.cpp from source (Developer menu, ' +
+          'Compile llama.cpp).',
       );
     }
   } else if (platform === 'win32') {
@@ -773,8 +767,8 @@ export async function getBackendInfo(): Promise<BackendInfo> {
   if (platform !== 'darwin' && intelNpu) {
     const win = platform === 'win32';
     const target = win
-      ? 'win-openvino-2026.4.1-x64'
-      : 'ubuntu-openvino-2026.4.1-x64';
+      ? 'win-openvino-2026.5.1-x64'
+      : 'ubuntu-openvino-2026.5.1-x64';
     optional.push(
       buildDownload(
         target,
@@ -890,8 +884,8 @@ export async function getBackendInfo(): Promise<BackendInfo> {
       }
 
       const target = win
-        ? 'win-openvino-2026.4.1-x64'
-        : 'ubuntu-openvino-2026.4.1-x64';
+        ? 'win-openvino-2026.5.1-x64'
+        : 'ubuntu-openvino-2026.5.1-x64';
       if (!optionalTaken.has(target)) {
         optional.push(
           buildDownload(

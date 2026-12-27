@@ -11,6 +11,7 @@ import {
   RefreshCw,
   TriangleAlert,
 } from 'lucide-react';
+import CompileBackendEntry from '../components/backend/CompileBackendEntry';
 import type {
   BackendInfo,
   BinaryKind,
@@ -214,6 +215,11 @@ export default function FinalInstallPage({
   onDiscardProfiles,
 }: FinalInstallPageProps) {
   const [backendInfo, setBackendInfo] = useState<BackendInfo | null>(null);
+  // Has the user opened the compile card? When no prebuilt target matches
+  // this machine, that look is required before continuing — compiling is
+  // the honest answer for that hardware, and walking past it silently would
+  // hide the only path that works.
+  const [compileSeen, setCompileSeen] = useState(false);
   const [pythonInfo, setPythonInfo] = useState<PythonInfo | null>(null);
   const [localModels, setLocalModels] = useState<LocalModel[]>([]);
   const [records, setRecords] = useState<BinaryRecords | null>(null);
@@ -344,6 +350,12 @@ export default function FinalInstallPage({
     backendSetupError ??
     backendSnapshot?.error ??
     (backendStatus === 'failed' ? 'Backend installation failed' : undefined);
+  // No prebuilt release fits this machine and nothing was installed or added
+  // by hand: the compile card below is the way forward, and it stays open
+  // for reading before Proceed unlocks. (`recommended` is exactly the set of
+  // release targets this hardware can run.)
+  const noBackendAvailable =
+    !!backendInfo && backendInfo.recommended.length === 0 && !backendReady;
 
   const recommendedPython = pythonInfo?.recommended;
   const pythonSnapshot = recommendedPython
@@ -529,10 +541,14 @@ export default function FinalInstallPage({
 
   const requireReady = profileType !== 'custom';
   const canProceed = !requireReady || readyIds.length > 0;
-  const proceedDisabled = loading || !canProceed;
+  const mustSeeCompile = noBackendAvailable && !compileSeen;
+  const proceedDisabled = loading || mustSeeCompile || !canProceed;
   let footerNote = 'At least one profile must be ready before continuing.';
   if (loading) {
     footerNote = 'Checking install status…';
+  } else if (mustSeeCompile) {
+    footerNote =
+      'No prebuilt backend matches this machine — open Compile llama.cpp to see how Synapse would build one.';
   } else if (canProceed) {
     footerNote =
       readyIds.length > 0
@@ -614,6 +630,18 @@ export default function FinalInstallPage({
                 failureLabel={undefined}
                 statusLabel={undefined}
               />
+              {noBackendAvailable && (
+                <div className="onb-final-compile">
+                  <CompileBackendEntry
+                    recommended
+                    onOpened={() => setCompileSeen(true)}
+                  />
+                  <p className="onb-backend-path-hint">
+                    No prebuilt binary matches this machine. Compiling builds
+                    exactly the backends its hardware has.
+                  </p>
+                </div>
+              )}
               <DependencyRow
                 icon="python"
                 title="Python runtime"

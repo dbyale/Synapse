@@ -32,7 +32,7 @@ const BINARY =
   path.join(
     os.homedir(),
     'Downloads',
-    'llama-b12774-bin-win-cpu-x64',
+    'llama-b13368-bin-win-cpu-x64',
     'llama-server.exe',
   );
 // Where an ASR model and its projector live. The default is Synapse's own models

@@ -1,0 +1,55 @@
+/* The compile hammer in the top bar. Same button skin as the download
+   manager's trigger, since the two sit side by side. */
+.compile-topbar {
+  position: relative;
+}
+
+.compile-topbar__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.compile-topbar__btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.compile-topbar__btn--active {
+  background: var(--bg-input);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+/* Slow swing while the build works — a quiet sign the run is alive, not a
+   spinner stealing attention from the download badge. A settled run hangs
+   the hammer still. */
+.compile-topbar__hammer--swing {
+  animation: compile-hammer-swing 2.4s ease-in-out infinite;
+  transform-origin: 30% 70%;
+}
+
+@keyframes compile-hammer-swing {
+  0%,
+  70%,
+  100% {
+    transform: rotate(0deg);
+  }
+  78% {
+    transform: rotate(-14deg);
+  }
+  86% {
+    transform: rotate(6deg);
+  }
+  94% {
+    transform: rotate(-4deg);
+  }
+}

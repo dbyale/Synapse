@@ -50,11 +50,64 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getInstalledBackends: () => ipcRenderer.invoke('backends:installed'),
   uninstallBackendFolder: (folder: string) =>
     ipcRenderer.invoke('backends:uninstall-folder', folder),
+  renameBackendLabel: (folder: string, label: string) =>
+    ipcRenderer.invoke('backends:rename-label', folder, label),
   onBackendsChanged: (callback: () => void) => {
     const subscription = () => callback();
     ipcRenderer.on('backends:changed', subscription);
     return () => {
       ipcRenderer.removeListener('backends:changed', subscription);
+    };
+  },
+
+  // ── From-source backend compile (Developer menu) ──
+  // The menu click arrives as an event; the modal then drives everything over
+  // the invokes/events below. Toolchain installs and the compile itself are
+  // main-process pipelines that keep running with the modal closed — state
+  // and log tail come back through compile:state so it can always resume.
+  onCompileBackend: (callback: () => void) => {
+    const subscription = () => callback();
+    ipcRenderer.on('developer:compile-backend', subscription);
+    return () => {
+      ipcRenderer.removeListener('developer:compile-backend', subscription);
+    };
+  },
+  toolchainProbe: () => ipcRenderer.invoke('toolchain:probe'),
+  toolchainInstall: (id: string) => ipcRenderer.invoke('toolchain:install', id),
+  toolchainCancel: () => ipcRenderer.invoke('toolchain:cancel'),
+  onToolchainProgress: (callback: (event: any) => void) => {
+    const subscription = (_event: IpcRendererEvent, payload: any) =>
+      callback(payload);
+    ipcRenderer.on('toolchain:progress', subscription);
+    return () => {
+      ipcRenderer.removeListener('toolchain:progress', subscription);
+    };
+  },
+  compilePreview: (options: unknown) =>
+    ipcRenderer.invoke('compile:preview', options),
+  compileStart: (options: unknown) =>
+    ipcRenderer.invoke('compile:start', options),
+  compileCancel: () => ipcRenderer.invoke('compile:cancel'),
+  compileState: () => ipcRenderer.invoke('compile:state'),
+  compileSetName: (name: string) =>
+    ipcRenderer.invoke('compile:set-name', name),
+  compileSetFolder: (folder: string) =>
+    ipcRenderer.invoke('compile:set-folder', folder),
+  compileReset: () => ipcRenderer.invoke('compile:reset'),
+  onCompileState: (callback: (state: any) => void) => {
+    const subscription = (_event: IpcRendererEvent, state: any) =>
+      callback(state);
+    ipcRenderer.on('compile:state', subscription);
+    return () => {
+      ipcRenderer.removeListener('compile:state', subscription);
+    };
+  },
+  onCompileLog: (callback: (event: any) => void) => {
+    const subscription = (_event: IpcRendererEvent, event: any) =>
+      callback(event);
+    ipcRenderer.on('compile:log', subscription);
+    return () => {
+      ipcRenderer.removeListener('compile:log', subscription);
     };
   },
   chatMemoryUsage: (): Promise<{

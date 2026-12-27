@@ -49,6 +49,12 @@ export interface AppSettings {
   // Which interpreter Python-powered tools use. Absent/'managed' = Synapse's
   // private runtime; 'system' = the user explicitly chose the PATH Python.
   pythonRuntime?: 'managed' | 'system';
+  // Directory the from-source backend build installs its own tools into
+  // (currently the pinned CMake). Same pattern as pythonDirectory: absent =
+  // default app-data dir (`<userData>/tools`), and an uninstall is a folder
+  // delete. The C++ compiler deliberately does not live here — it installs
+  // with the operating system, which is the one step that needs elevation.
+  toolsDirectory?: string;
 }
 
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');

@@ -71,6 +71,11 @@
   top: 14px;
   right: 18px;
   z-index: 1200;
+  /* The compile hammer and the download manager sit beside each other here,
+     the way they do in the app top bar. */
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Frameless (Windows): the overlay covers the app's draggable top bar, so it
@@ -2203,6 +2208,28 @@
   pointer-events: none;
 }
 
+/* The compile option is a card you click, not a card with buttons inside —
+   the same card skin as every download row, on a real button element. */
+.onb-compile-entry {
+  width: 100%;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Standalone placement under the recommended/available lists. */
+.onb-backend-compile-entry {
+  margin-top: 12px;
+}
+
+/* The compile card tucked under the backend dependency row on the final
+   onboarding page. */
+.onb-final-compile {
+  margin: 4px 0 8px;
+}
+
 .onb-backend-spinner {
   animation: onb-spin 0.9s linear infinite;
 }
@@ -2378,6 +2405,58 @@
 }
 
 .onb-backend-actions .onb-backend-download {
+  margin-left: 0;
+}
+
+/* ── Renaming a compiled install (Settings ▸ Backend) ──
+   Only builds compiled from source carry a Synapse-owned label, so their
+   card offers a pencil beside the title; it opens an inline editor in the
+   same slot. Downloaded targets never get one. */
+.onb-backend-rename-pencil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.onb-backend-rename-pencil:hover {
+  background: rgba(137, 180, 250, 0.16);
+  color: var(--accent);
+}
+
+.onb-backend-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.onb-backend-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-secondary, rgba(255, 255, 255, 0.04));
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.onb-backend-rename-form .onb-backend-download {
+  width: 28px;
+  height: 28px;
   margin-left: 0;
 }
 

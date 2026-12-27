@@ -1,5 +1,6 @@
 import React, { CSSProperties } from 'react';
-import DownloadManager from './DownloadManager'; // <-- ADD IMPORT
+import DownloadManager from './DownloadManager';
+import CompileTopBarIcon from './CompileTopBarIcon';
 import { ReactComponent as SynapseMark } from '../../../assets/icon.svg';
 
 // Width of the frameless caption buttons (3 × 46px) so the top bar reserves
@@ -53,7 +54,8 @@ export default function TopBar() {
         style={{ ...s.section, justifyContent: 'flex-end', gap: '12px' }} // <-- ADD GAP
         className="no-drag"
       >
-        <DownloadManager /> {/* <-- ADD COMPONENT */}
+        <CompileTopBarIcon />
+        <DownloadManager />
       </div>
     </header>
   );

@@ -51,8 +51,10 @@ import {
 } from './estimator';
 import { registerExtensionIpcHandlers } from './ipcExtensions';
 import { registerMcpIpcHandlers } from './ipcMcp';
+import { registerCompileIpcHandlers } from './ipcCompile';
 import { getBackendInfo } from './backendInfo';
 import { getInstalledBackends } from './backendInventory';
+import { renameBackendLabel } from './backendCompile';
 import { getSecretStore } from './secretStore';
 import { getPythonInfo, invalidatePythonRuntimeCache } from './pythonInfo';
 import {
@@ -275,6 +277,9 @@ export function registerIpcHandlers(win: BrowserWindow): void {
 
   // ── MCP servers (Extensions page) ──
   registerMcpIpcHandlers();
+
+  // ── From-source backend compile (Developer menu) ──
+  registerCompileIpcHandlers();
 
   // ── Settings ──
   ipcMain.handle('settings:load', () => {
@@ -985,6 +990,15 @@ export function registerIpcHandlers(win: BrowserWindow): void {
       // binaryDownloads owns the backends:changed broadcast (and the probe-cache
       // invalidation) so no install or uninstall path can miss it.
       binaryDownloads.uninstallInstalledBackend(folder, dir),
+  );
+
+  // Rename is label-only (settings record + folder marker); the folder
+  // itself never moves, so the llama-server path any chat is using stays
+  // valid. Only compiled installs pass the folder guard.
+  ipcMain.handle(
+    'backends:rename-label',
+    async (_event, folder: string, label: string) =>
+      renameBackendLabel(String(folder ?? ''), String(label ?? '')),
   );
 
   refreshPromise = refreshVramStatsCache();

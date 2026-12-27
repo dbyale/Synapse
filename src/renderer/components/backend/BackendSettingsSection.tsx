@@ -14,6 +14,7 @@ import InfoTooltip from '../InfoTooltip';
 import { DirectoryField } from '../settingsShared/DirectoryField';
 import BackendCard, { groupBackends } from './backendCard';
 import type { BackendCardActions } from './backendCard';
+import CompileBackendEntry from './CompileBackendEntry';
 import { useBackendInstalls } from './useBackendInstalls';
 import type { BackendDownload, InstalledBackend } from '../../preload.d';
 import {
@@ -224,6 +225,17 @@ export default function BackendSettingsSection({
         >
           <h2 className="settings-card-title">Download Backends</h2>
         </InfoTooltip>
+
+        {/* Compiling is always an option here, not a developer-only path:
+            it is the way to get a backend on machines no prebuilt target
+            covers, and the card behaves like every other backend row. */}
+        <div className="settings-field">
+          <div className="onb-backend-cards">
+            <CompileBackendEntry
+              recommended={!!info && recommended.length === 0}
+            />
+          </div>
+        </div>
 
         {!info ? (
           <p className="settings-alloc-hint">Detecting hardware…</p>
