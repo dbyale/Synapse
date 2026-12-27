@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  FolderOpen,
 } from 'lucide-react';
 import type { LocalModel } from '../../preload.d';
 import {
@@ -132,6 +133,13 @@ export default function LocalModelCard({
   const author = extractAuthor(group.name);
   const LogoComponent = getCompanyLogoComponent(group.name);
 
+  // Keep-in-place files live in the user's own folder rather than Synapse's
+  // model folder — tagged so deletion expectations are clear.
+  const hasExternalDir = useMemo(
+    () => group.fileGroups.some((fg) => fg.parts.some((p) => p.isExternalDir)),
+    [group],
+  );
+
   return (
     <div className="model-card">
       <button
@@ -185,6 +193,14 @@ export default function LocalModelCard({
                     </div>
                   </div>
                 </div>
+              )}
+              {hasExternalDir && (
+                <span
+                  className="model-card__meta-item local-model-card__ext-dir"
+                  title="Files live in their original folder outside Synapse's model library. Deleting this model only removes the reference, never the files."
+                >
+                  <FolderOpen size={14} /> External Directory
+                </span>
               )}
             </div>
           </div>

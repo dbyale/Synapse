@@ -467,6 +467,17 @@
   font-weight: 500;
 }
 
+/* Tag for models kept in their original folder, outside the model library */
+.model-card__meta-item.local-model-card__ext-dir {
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid rgba(137, 180, 250, 0.35);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--accent, #89b4fa);
+  background: rgba(137, 180, 250, 0.08);
+}
+
 /* ── Expanded panel details ── */
 
 .model-card__expanded {
@@ -1649,6 +1660,74 @@
 .alm-file-remove:disabled {
   opacity: 0.3;
   cursor: not-allowed;
+}
+
+/* File handling choice */
+.alm-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alm-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.alm-radio:hover:not(.alm-radio--selected) {
+  border-color: var(--accent);
+}
+
+.alm-radio--selected {
+  border-color: var(--accent);
+  background: rgba(137, 180, 250, 0.05);
+}
+
+.alm-radio input[type='radio'] {
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.alm-radio-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alm-radio-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.alm-radio-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.alm-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.alm-checkbox input[type='checkbox'] {
+  accent-color: var(--accent);
 }
 
 /* Footer */

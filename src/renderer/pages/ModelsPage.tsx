@@ -581,6 +581,8 @@ export default function ModelsPage() {
     author: string,
     modelPaths: string[],
     projectorPaths: string[],
+    fileHandling: 'keep' | 'move',
+    mergeParts: boolean,
   ): Promise<void> => {
     try {
       console.log('Adding local model:', {
@@ -588,6 +590,8 @@ export default function ModelsPage() {
         author,
         modelPaths,
         projectorPaths,
+        fileHandling,
+        mergeParts,
       });
 
       const result = await window.electronAPI.registerLocalModel({
@@ -595,6 +599,8 @@ export default function ModelsPage() {
         author,
         modelPaths,
         projectorPaths,
+        fileHandling,
+        mergeParts,
       });
 
       console.log('Model registered:', result);
@@ -671,6 +677,21 @@ export default function ModelsPage() {
               </button>
             </div>
           )}
+
+          {/* ── Add Local Model Button ── */}
+          <div
+            className="find-more-container"
+            style={{ borderTop: 'none', marginTop: 0, paddingTop: 0 }}
+          >
+            <button
+              type="button"
+              className="alm-upload-btn" // reuses the dashed-border style
+              style={{ alignSelf: 'center' }}
+              onClick={() => setShowAddLocalModal(true)}
+            >
+              <Plus size={15} /> Add Local Model
+            </button>
+          </div>
 
           {groupedLocalModels.length === 0 && (
             <div className="models-empty-state">
@@ -770,21 +791,6 @@ export default function ModelsPage() {
                 onSearchModel={handleSearchLocalModel}
               />
             ))}
-
-          {/* ── Add Local Model Button ── */}
-          <div
-            className="find-more-container"
-            style={{ borderTop: 'none', marginTop: 0, paddingTop: 0 }}
-          >
-            <button
-              type="button"
-              className="alm-upload-btn" // reuses the dashed-border style
-              style={{ alignSelf: 'center' }}
-              onClick={() => setShowAddLocalModal(true)}
-            >
-              <Plus size={15} /> Add Local Model
-            </button>
-          </div>
 
           {/* ── Modal ── */}
           {showAddLocalModal && (

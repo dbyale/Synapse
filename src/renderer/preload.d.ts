@@ -98,6 +98,9 @@ export interface LocalModel {
   generalName: string;
   quantization: string;
   isProjector: boolean;
+  /** Kept in the user's own folder (never copied/moved); tagged in the UI
+   *  and removed by unregistering, not by deleting the file. */
+  isExternalDir?: boolean;
 }
 
 export interface SearchFilter {
@@ -839,6 +842,8 @@ declare global {
         author: string;
         modelPaths: string[];
         projectorPaths: string[];
+        fileHandling?: 'keep' | 'move';
+        mergeParts?: boolean;
       }) => Promise<{ success: boolean; message?: string }>;
 
       openModelsFolder: () => Promise<void>;
@@ -870,6 +875,9 @@ declare global {
         modelFolder: string;
         modelFilename: string;
         projectorFilename?: string;
+        // Absolute-path overrides for keep-in-place (external directory) models.
+        modelPath?: string;
+        projectorPath?: string;
         parallel?: number;
       }) => Promise<{ maxLayers: number; maxContext: number } | null>;
 
@@ -878,6 +886,9 @@ declare global {
         modelFolder: string;
         modelFilename: string;
         projectorFilename?: string;
+        // Absolute-path overrides for keep-in-place (external directory) models.
+        modelPath?: string;
+        projectorPath?: string;
         mode: 'synapse';
         ctx: number;
         kvOffload?: boolean;
@@ -932,6 +943,9 @@ declare global {
         modelFolder: string;
         modelFilename: string;
         projectorFilename?: string;
+        // Absolute-path overrides for keep-in-place (external directory) models.
+        modelPath?: string;
+        projectorPath?: string;
         kvOffload?: boolean;
         flashAttn?: 'on' | 'off' | 'auto';
         mmap?: boolean;
@@ -957,6 +971,9 @@ declare global {
         modelFolder: string;
         modelFilename: string;
         projectorFilename?: string;
+        // Absolute-path overrides for keep-in-place (external directory) models.
+        modelPath?: string;
+        projectorPath?: string;
         ngl: number;
         ctx: number;
         kvOffload?: boolean;

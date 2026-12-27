@@ -10,6 +10,7 @@ import {
   saveSettings,
   AppSettings,
   getModelsDirectory,
+  resolveUnderModelsDir,
 } from './settings';
 import { getDiskSpace } from './diskSpace';
 import { convertFileToMarkdown } from './functions/markitdown';
@@ -367,16 +368,21 @@ export function registerIpcHandlers(win: BrowserWindow): void {
   ipcMain.handle(
     'register-local-model',
     async (
-      _event,
+      event,
       payload: {
         name: string;
         author: string;
         modelPaths: string[];
         projectorPaths: string[];
+        fileHandling?: 'keep' | 'move';
+        mergeParts?: boolean;
       },
     ) => {
       try {
-        const result = registerLocalModel(payload);
+        // The merge step (move + split parts) streams progress to this
+        // window on the same 'download-progress' channel downloads use.
+        const registerWin = BrowserWindow.fromWebContents(event.sender);
+        const result = await registerLocalModel(payload, registerWin ?? null);
         return result;
       } catch (err: any) {
         console.error('Failed to register local model:', err);
@@ -548,6 +554,45 @@ export function registerIpcHandlers(win: BrowserWindow): void {
     return chatService.getCurrentProfile();
   });
 
+  // Fit/metadata/optimizer requests name models by author/folder/filename
+  // under the models directory; keep-in-place (external directory) models
+  // instead send absolute modelPath/projectorPath overrides, which win.
+  interface FitModelRef {
+    modelAuthor?: string;
+    modelFolder?: string;
+    modelFilename: string;
+    projectorFilename?: string;
+    modelPath?: string;
+    projectorPath?: string;
+  }
+
+  function resolveFitPaths(params: FitModelRef): {
+    modelPath: string;
+    projectorPath?: string;
+  } {
+    const modelsDir = getModelsDirectory();
+    const modelPath =
+      params.modelPath ??
+      path.join(
+        modelsDir,
+        params.modelAuthor ?? '',
+        params.modelFolder ?? '',
+        params.modelFilename,
+      );
+    const projectorPath =
+      params.projectorPath ??
+      (params.projectorFilename && params.modelPath === undefined
+        ? path.join(
+            modelsDir,
+            params.modelAuthor ?? '',
+            params.modelFolder ?? '',
+            'projectors',
+            params.projectorFilename,
+          )
+        : undefined);
+    return { modelPath, projectorPath };
+  }
+
   ipcMain.handle(
     'chat:getLaunchArgs',
     (
@@ -561,22 +606,27 @@ export function registerIpcHandlers(win: BrowserWindow): void {
       } | null,
     ) => {
       if (!profile?.modelFilename) return null;
-      const modelsDir = getModelsDirectory();
-      const modelPath = path.join(
-        modelsDir,
-        profile.modelAuthor ?? '',
-        profile.modelFolder ?? '',
-        profile.modelFilename,
-      );
-      const projectorPath = profile.projectorFilename
-        ? path.join(
-            modelsDir,
+      // Profile references are models-dir-relative except for keep-in-place
+      // (external directory) models, whose stored absolute path resolves as-is.
+      const modelPath = profile.model
+        ? resolveUnderModelsDir(profile.model)
+        : path.join(
+            getModelsDirectory(),
             profile.modelAuthor ?? '',
             profile.modelFolder ?? '',
-            'projectors',
-            profile.projectorFilename,
-          )
-        : undefined;
+            profile.modelFilename,
+          );
+      const projectorPath = profile.projector
+        ? resolveUnderModelsDir(profile.projector)
+        : profile.projectorFilename
+          ? path.join(
+              getModelsDirectory(),
+              profile.modelAuthor ?? '',
+              profile.modelFolder ?? '',
+              'projectors',
+              profile.projectorFilename,
+            )
+          : undefined;
       // An explicit null in resolved omits the flag (unsolved optimizer
       // preview); absent keys fall back to the profile. (?? alone cannot
       // express this: null ?? x yields x.)
@@ -1165,26 +1215,13 @@ export function registerIpcHandlers(win: BrowserWindow): void {
         imageMinTokens?: number;
         imageMaxTokens?: number;
         mtmdBatchMaxTokens?: number;
+        modelPath?: string;
+        projectorPath?: string;
       },
     ) => {
       const settings = loadSettings();
       const { vramMB, ramMB } = resolveBudgets(settings);
-      const modelsDir = getModelsDirectory();
-      const modelPath = path.join(
-        modelsDir,
-        params.modelAuthor,
-        params.modelFolder,
-        params.modelFilename,
-      );
-      const projectorPath = params.projectorFilename
-        ? path.join(
-            modelsDir,
-            params.modelAuthor,
-            params.modelFolder,
-            'projectors',
-            params.projectorFilename,
-          )
-        : undefined;
+      const { modelPath, projectorPath } = resolveFitPaths(params);
 
       // A cancelled run is always superseded by definition (cancellation
       // only fires for a newer run on the same model). Resolve benignly so
@@ -1267,26 +1304,13 @@ export function registerIpcHandlers(win: BrowserWindow): void {
         imageMinTokens?: number;
         imageMaxTokens?: number;
         mtmdBatchMaxTokens?: number;
+        modelPath?: string;
+        projectorPath?: string;
       },
     ) => {
       const settings = loadSettings();
       const { vramMB } = resolveBudgets(settings);
-      const modelsDir = getModelsDirectory();
-      const modelPath = path.join(
-        modelsDir,
-        params.modelAuthor,
-        params.modelFolder,
-        params.modelFilename,
-      );
-      const projectorPath = params.projectorFilename
-        ? path.join(
-            modelsDir,
-            params.modelAuthor,
-            params.modelFolder,
-            'projectors',
-            params.projectorFilename,
-          )
-        : undefined;
+      const { modelPath, projectorPath } = resolveFitPaths(params);
 
       const prevSpeedRun = activeSpeedRuns.get(modelPath);
       if (prevSpeedRun !== undefined) cancelFitRun(prevSpeedRun);
@@ -1326,24 +1350,11 @@ export function registerIpcHandlers(win: BrowserWindow): void {
         modelFilename: string;
         projectorFilename?: string;
         parallel?: number;
+        modelPath?: string;
+        projectorPath?: string;
       },
     ) => {
-      const modelsDir = getModelsDirectory();
-      const modelPath = path.join(
-        modelsDir,
-        params.modelAuthor,
-        params.modelFolder,
-        params.modelFilename,
-      );
-      const projectorPath = params.projectorFilename
-        ? path.join(
-            modelsDir,
-            params.modelAuthor,
-            params.modelFolder,
-            'projectors',
-            params.projectorFilename,
-          )
-        : undefined;
+      const { modelPath, projectorPath } = resolveFitPaths(params);
       return getModelMetadata(modelPath, projectorPath);
     },
   );
@@ -1382,24 +1393,11 @@ export function registerIpcHandlers(win: BrowserWindow): void {
         // Part of the placement being priced, not a display extra: spill and
         // cache launch as a unit with the -ngl the plan solved.
         optimizerPlan?: Profile['optimizerPlan'];
+        modelPath?: string;
+        projectorPath?: string;
       },
     ) => {
-      const modelsDir = getModelsDirectory();
-      const modelPath = path.join(
-        modelsDir,
-        params.modelAuthor,
-        params.modelFolder,
-        params.modelFilename,
-      );
-      const projectorPath = params.projectorFilename
-        ? path.join(
-            modelsDir,
-            params.modelAuthor,
-            params.modelFolder,
-            'projectors',
-            params.projectorFilename,
-          )
-        : undefined;
+      const { modelPath, projectorPath } = resolveFitPaths(params);
       return getOrEstimateMemory(
         modelPath,
         params.ngl,

@@ -139,8 +139,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   registerLocalModel: (payload: {
     name: string;
+    author?: string;
     modelPaths: string[];
     projectorPaths: string[];
+    fileHandling?: 'keep' | 'move';
+    mergeParts?: boolean;
   }) => ipcRenderer.invoke('register-local-model', payload),
 
   downloadModel: (repoId: string, filename: string) =>
@@ -473,6 +476,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     modelFolder: string;
     modelFilename: string;
     projectorFilename?: string;
+    // Absolute-path overrides for keep-in-place (external directory) models.
+    modelPath?: string;
+    projectorPath?: string;
   }): Promise<{ maxLayers: number; maxContext: number } | null> =>
     ipcRenderer.invoke('profile:getModelMetadata', params),
 
@@ -481,6 +487,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     modelFolder: string;
     modelFilename: string;
     projectorFilename?: string;
+    // Absolute-path overrides for keep-in-place (external directory) models.
+    modelPath?: string;
+    projectorPath?: string;
     mode: 'synapse';
     ctx: number;
     kvOffload?: boolean;
@@ -531,6 +540,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     modelFolder: string;
     modelFilename: string;
     projectorFilename?: string;
+    // Absolute-path overrides for keep-in-place (external directory) models.
+    modelPath?: string;
+    projectorPath?: string;
     kvOffload?: boolean;
     flashAttn?: 'on' | 'off' | 'auto';
     mmap?: boolean;
@@ -553,6 +565,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     modelFolder: string;
     modelFilename: string;
     projectorFilename?: string;
+    // Absolute-path overrides for keep-in-place (external directory) models.
+    modelPath?: string;
+    projectorPath?: string;
     ngl: number;
     ctx: number;
     kvOffload?: boolean;

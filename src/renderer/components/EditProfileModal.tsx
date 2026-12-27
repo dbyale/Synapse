@@ -6713,6 +6713,48 @@ export default function EditProfileModal({
   const [editProjectorFilename, setEditProjectorFilename] = useState(
     profile?.projectorFilename ?? '',
   );
+
+  // Keep-in-place ("External Directory") models live outside the model
+  // library: fits, metadata, and profiles must address them by absolute
+  // path, because an author/folder/filename join under the models directory
+  // resolves to nothing. The picker state only carries names, so resolve the
+  // filepaths back out of the local model list.
+  const localFilepathFor = (
+    author: string,
+    folder: string,
+    filename: string,
+    projector = false,
+  ): LocalModel | undefined => {
+    if (!filename) return undefined;
+    const groupName = author ? `${author}/${folder}` : folder;
+    return localModels.find(
+      (x) =>
+        x.generalName === groupName &&
+        x.filename === filename &&
+        !!x.isProjector === projector,
+    );
+  };
+
+  const selectedExternalPaths = (): {
+    modelPath?: string;
+    projectorPath?: string;
+  } => {
+    const overrides: { modelPath?: string; projectorPath?: string } = {};
+    const m = localFilepathFor(
+      editModelAuthor,
+      editModelFolder,
+      editModelFilename,
+    );
+    if (m?.isExternalDir) overrides.modelPath = m.filepath;
+    const p = localFilepathFor(
+      editModelAuthor,
+      editModelFolder,
+      editProjectorFilename,
+      true,
+    );
+    if (p?.isExternalDir) overrides.projectorPath = p.filepath;
+    return overrides;
+  };
   const [editMmprojOffload, setEditMmprojOffload] = useState<boolean>(
     profile?.mmprojOffload ?? false,
   );
@@ -6993,6 +7035,16 @@ export default function EditProfileModal({
   const [editDraftModelFilename, setEditDraftModelFilename] = useState(
     profile?.draftModelFilename ?? '',
   );
+  // Absolute-path override when the speculative draft GGUF is kept in an
+  // external directory; undefined for library drafts.
+  const selectedDraftExternalPath = (): string | undefined => {
+    const d = localFilepathFor(
+      editDraftModelAuthor,
+      editDraftModelFolder,
+      editDraftModelFilename,
+    );
+    return d?.isExternalDir ? d.filepath : undefined;
+  };
   const [editSpecDraftNMax, setEditSpecDraftNMax] = useState<string>(
     String(profile?.specDraftNMax ?? 3),
   );
@@ -7221,7 +7273,19 @@ export default function EditProfileModal({
         yarn.betaFast = parseFloat(editYarnBetaFast);
       }
 
+      // Keep preview paths in step with real launches, absolute paths for
+      // keep-in-place (external directory) models included.
+      const previewExternal = selectedExternalPaths();
+      const previewModelRef =
+        previewExternal.modelPath ??
+        `${editModelAuthor}/${editModelFolder}/${editModelFilename}`;
+      const previewProjectorRef = editProjectorFilename
+        ? (previewExternal.projectorPath ??
+            `${editModelAuthor}/${editModelFolder}/projectors/${editProjectorFilename}`)
+        : undefined;
       const draft = {
+        model: editModelFilename ? previewModelRef : '',
+        projector: previewProjectorRef,
         modelAuthor: editModelAuthor,
         modelFolder: editModelFolder,
         modelFilename: editModelFilename,
@@ -7256,6 +7320,9 @@ export default function EditProfileModal({
           (keepsDraftModel && editDraftModelFolder) || undefined,
         draftModelFilename:
           (keepsDraftModel && editDraftModelFilename) || undefined,
+        draftModelPath: keepsDraftModel
+          ? selectedDraftExternalPath()
+          : undefined,
         specDraftNMax: parseFloat(editSpecDraftNMax),
         specDraftNMin: parseFloat(editSpecDraftNMin),
         specDraftPSplit: parseFloat(editSpecDraftPSplit),
@@ -7445,6 +7512,7 @@ export default function EditProfileModal({
         modelFilename: editModelFilename,
         projectorFilename: editProjectorFilename || undefined,
         parallel: effectiveParallel,
+        ...selectedExternalPaths(),
       })
       .then((meta) => setModelMeta(meta))
       .catch(() => setModelMeta(null));
@@ -7512,6 +7580,7 @@ export default function EditProfileModal({
         modelFolder: editModelFolder,
         modelFilename: editModelFilename,
         projectorFilename: editProjectorFilename || undefined,
+        ...selectedExternalPaths(),
         mode: 'synapse',
         ctx,
         kvOffload: editKvOffload,
@@ -7626,6 +7695,7 @@ export default function EditProfileModal({
       modelFolder: editModelFolder,
       modelFilename: editModelFilename,
       projectorFilename: editProjectorFilename || undefined,
+      ...selectedExternalPaths(),
       ngl,
       ctx,
       kvOffload: kvOffload ?? editKvOffload,
@@ -7685,6 +7755,7 @@ export default function EditProfileModal({
     modelFolder: editModelFolder,
     modelFilename: editModelFilename,
     projectorFilename: editProjectorFilename || undefined,
+    ...selectedExternalPaths(),
   });
 
   // Synapse mode: the ctx slider stages a value; this effect solves layers
@@ -7937,6 +8008,11 @@ export default function EditProfileModal({
       projectorRelativePath = `${editModelAuthor}/${editModelFolder}/projectors/${editProjectorFilename}`;
     }
 
+    // Keep-in-place models store their absolute paths in the profile: an
+    // author/folder/filename reference cannot resolve outside the model
+    // library, and every main-process launch path honors absolute paths.
+    const externalPaths = selectedExternalPaths();
+
     const buildVideoSettings = (): Profile['videoSettings'] => {
       const fps = parseFloat(editVideoFps);
       const maxFrames = parseFloat(editVideoMaxFrames);
@@ -8094,8 +8170,12 @@ export default function EditProfileModal({
       id: profile?.id ?? now.toString(),
       name: editName.trim(),
       icon: editIcon,
-      model: editModelFilename ? modelRelativePath : '',
-      projector: projectorRelativePath || undefined,
+      model: editModelFilename
+        ? (externalPaths.modelPath ?? modelRelativePath)
+        : '',
+      projector: projectorRelativePath
+        ? (externalPaths.projectorPath ?? projectorRelativePath)
+        : undefined,
       modelAuthor: editModelAuthor,
       modelFolder: editModelFolder,
       modelFilename: editModelFilename,
@@ -8166,6 +8246,7 @@ export default function EditProfileModal({
       draftModelFolder: (keepsDraftModel && editDraftModelFolder) || undefined,
       draftModelFilename:
         (keepsDraftModel && editDraftModelFilename) || undefined,
+      draftModelPath: keepsDraftModel ? selectedDraftExternalPath() : undefined,
       specDraftNMax: parseFloat(editSpecDraftNMax),
       specDraftNMin: parseFloat(editSpecDraftNMin),
       specDraftPSplit: parseFloat(editSpecDraftPSplit),

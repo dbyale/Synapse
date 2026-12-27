@@ -6,7 +6,9 @@ import {
   loadSettings,
   onMemorySettingsChanged,
   getModelsDirectory,
+  resolveUnderModelsDir,
 } from './settings';
+import { findExternalRegistrationByFilename } from '../renderer/utils/models';
 import { resolveBackend } from './backendPaths';
 import type { ContextShiftSettings, Profile } from '../renderer/types/profile';
 import { DEFAULT_CONTEXT_SHIFT } from '../renderer/types/profile';
@@ -1069,10 +1071,11 @@ export function buildLlamaServerArgs(
 
     const draftModelPath = profile.draftModelFilename
       ? firstSplitPart(
-          path.join(
-            getModelsDirectory(),
-            `${profile.draftModelAuthor}/${profile.draftModelFolder}/${profile.draftModelFilename}`,
-          ),
+          profile.draftModelPath ??
+            path.join(
+              getModelsDirectory(),
+              `${profile.draftModelAuthor}/${profile.draftModelFolder}/${profile.draftModelFilename}`,
+            ),
         )
       : undefined;
     // Every draft-* type but draft-mtp drafts from a second GGUF, and llama.cpp
@@ -2034,6 +2037,19 @@ async function loadExternalProfile(
   return { success: true, external: true };
 }
 
+// Profile model references resolve under the models directory, except the
+// absolute paths of keep-in-place (external directory) models. Profiles
+// saved before that distinction stored an external pick as a bogus
+// models-dir-relative path; when such a path is missing on disk, fall back
+// to that filename's external registration.
+function resolveProfileModelRef(ref: string): string {
+  const resolved = resolveUnderModelsDir(ref);
+  if (fs.existsSync(resolved)) return resolved;
+  return (
+    findExternalRegistrationByFilename(path.basename(resolved)) ?? resolved
+  );
+}
+
 export async function loadProfile(
   profile: Profile,
   onStatus?: (data: {
@@ -2095,9 +2111,11 @@ export async function loadProfile(
       // Prep work + optimizer run concurrently with old server shutdown
       const settings = loadSettings();
       // A split GGUF (a custom model kept in parts) only loads from its first
-      // part; the optimizer sizes it from all of them.
+      // part; the optimizer sizes it from all of them. Profile references are
+      // models-dir-relative, except keep-in-place (external directory) models,
+      // which store absolute paths that resolve as-is.
       const fullModelPath = firstSplitPart(
-        path.join(getModelsDirectory(), profile.model),
+        resolveProfileModelRef(profile.model),
       );
       const { backendFolder, serverPath } = await resolveBackend(settings);
       console.log(`Backend: ${backendFolder}`);
@@ -2105,7 +2123,7 @@ export async function loadProfile(
       const { mode: budgetMode, vramMB, ramMB } = resolveBudgets(settings);
 
       const fullProjectorPath = profile.projector
-        ? path.join(getModelsDirectory(), profile.projector)
+        ? resolveProfileModelRef(profile.projector)
         : undefined;
 
       let result: {

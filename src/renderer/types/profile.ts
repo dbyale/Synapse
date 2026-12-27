@@ -105,6 +105,11 @@ export interface Profile {
    * the default profile icon, so profiles exported by older builds still render.
    */
   icon?: string;
+  /**
+   * Models-dir-relative path (author/folder/filename.gguf) — except for
+   * keep-in-place models from an external directory, which store their
+   * absolute source path so every launch path can resolve it as-is.
+   */
   model: string;
   projector?: string;
   modelAuthor: string;
@@ -217,6 +222,9 @@ export interface Profile {
   draftModelAuthor?: string;
   draftModelFolder?: string;
   draftModelFilename?: string;
+  /** Absolute path override when the draft model is kept in an external
+   *  directory; resolves as-is instead of under the models directory. */
+  draftModelPath?: string;
   specDraftNMax?: number;
   specDraftNMin?: number;
   specDraftPSplit?: number;

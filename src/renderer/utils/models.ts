@@ -329,17 +329,136 @@ export async function listModelFiles(
   return [];
 }
 
-export function registerLocalModel(payload: {
-  name: string;
+// ── External (keep-in-place) model registry ──
+// Models registered with fileHandling 'keep' are never copied or moved: they
+// live wherever the user put them. listLocalModels() cannot discover them by
+// walking modelsDir, so their paths are recorded in a small JSON file inside
+// it. Deleting one of these models removes only the record — the user's file
+// is never touched.
+interface ExternalModelEntry {
+  filepath: string;
   author: string;
-  modelPaths: string[];
-  projectorPaths: string[];
-}): { success: boolean; message?: string } {
-  const modelsDir = getModelsDirectory();
+  modelName: string;
+}
+
+function externalRegistryPath(): string {
+  return path.join(getModelsDirectory(), 'external-models.json');
+}
+
+function readExternalRegistry(): ExternalModelEntry[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(externalRegistryPath(), 'utf-8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeExternalRegistry(entries: ExternalModelEntry[]): void {
+  const registryPath = externalRegistryPath();
+  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+  fs.writeFileSync(registryPath, JSON.stringify(entries, null, 2));
+}
+
+// Windows paths are case-insensitive; compare registrations resolved.
+function sameFilePath(a: string, b: string): boolean {
+  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+}
+
+/** Remove a keep-in-place registration by path or filename. False if absent. */
+function removeExternalRegistration(identifier: string): boolean {
+  const entries = readExternalRegistry();
+  const idx = entries.findIndex((e) =>
+    path.isAbsolute(identifier)
+      ? sameFilePath(e.filepath, identifier)
+      : path.basename(e.filepath) === identifier,
+  );
+  if (idx === -1) return false;
+  entries.splice(idx, 1);
+  writeExternalRegistry(entries);
+  return true;
+}
+
+/** Absolute path of a registered keep-in-place file by filename — lets old
+ *  profiles that stored a models-dir-relative path for an external model
+ *  still resolve at launch. */
+export function findExternalRegistrationByFilename(
+  filename: string,
+): string | undefined {
+  return readExternalRegistry().find(
+    (e) => path.basename(e.filepath) === filename,
+  )?.filepath;
+}
+
+/** Derive quantization + projector-ness from a .gguf filename. */
+function describeGgufFilename(filename: string): {
+  quantization: string;
+  isProjector: boolean;
+} {
+  const lowerName = filename.toLowerCase();
+  const isProjector = lowerName.includes('mmproj');
+  let quant = 'Unknown';
+
+  if (isProjector) {
+    const pMatch = filename.match(/mmproj-([^.]+)\.gguf/i);
+    quant = pMatch ? pMatch[1].toUpperCase() : 'MMPROJ';
+  } else {
+    const qMatch = filename.match(/(?:q|iq|fp|bf)\d+(?:_[a-z0-9_]+)?/i);
+    if (qMatch) {
+      quant = qMatch[0].toUpperCase();
+    } else {
+      const fallback = filename.match(/(?:-|\.)([^.]+)\.gguf$/i);
+      if (fallback) quant = fallback[1].toUpperCase();
+    }
+  }
+
+  return { quantization: quant, isProjector };
+}
+
+export async function registerLocalModel(
+  payload: {
+    name: string;
+    author: string;
+    modelPaths: string[];
+    projectorPaths: string[];
+    // 'keep' (default): reference the files where they are.
+    // 'move': relocate them into the models directory (no copying on the
+    // same volume; rename falls back to copy+delete only across drives).
+    fileHandling?: 'keep' | 'move';
+    // With 'move' + split GGUF parts: merge them into one file exactly as
+    // the split-download flow does after downloading.
+    mergeParts?: boolean;
+  },
+  win: BrowserWindow | null = null,
+): Promise<{ success: boolean; message?: string }> {
+  const fileHandling = payload.fileHandling ?? 'keep';
+
+  for (const srcPath of [...payload.modelPaths, ...payload.projectorPaths]) {
+    if (!fs.existsSync(srcPath)) {
+      throw new Error(`Model file not found: ${srcPath}`);
+    }
+  }
 
   // Create a folder structure: author/modelName
   const authorFolder = payload.author.replace(/[^a-zA-Z0-9_-]/g, '_');
   const modelFolderName = payload.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  if (fileHandling === 'keep') {
+    const entries = readExternalRegistry();
+    for (const srcPath of [...payload.modelPaths, ...payload.projectorPaths]) {
+      if (!entries.some((e) => sameFilePath(e.filepath, srcPath))) {
+        entries.push({
+          filepath: srcPath,
+          author: authorFolder,
+          modelName: modelFolderName,
+        });
+      }
+    }
+    writeExternalRegistry(entries);
+    return { success: true };
+  }
+
+  const modelsDir = getModelsDirectory();
   const modelDir = path.join(modelsDir, authorFolder, modelFolderName);
 
   // Create the model directory if it doesn't exist
@@ -353,28 +472,46 @@ export function registerLocalModel(payload: {
     }
   }
 
-  // Copy model files
-  for (const srcPath of payload.modelPaths) {
-    if (!fs.existsSync(srcPath)) {
-      throw new Error(`Model file not found: ${srcPath}`);
-    }
-
+  // Move a file into `destDir`: same-volume rename (instant), falling back
+  // to copy+delete when the source lives on another drive.
+  const moveFile = async (srcPath: string, destDir: string) => {
     const filename = path.basename(srcPath);
-    const destPath = path.join(modelDir, filename);
+    const destPath = path.join(destDir, filename);
 
     // Skip if already in the destination
-    if (path.resolve(srcPath) !== path.resolve(destPath)) {
+    if (sameFilePath(srcPath, destPath)) return;
+
+    if (fs.existsSync(destPath)) {
+      throw new Error(
+        `A file named ${filename} already exists in the model folder`,
+      );
+    }
+
+    try {
+      await fs.promises.rename(srcPath, destPath);
+    } catch (err: any) {
+      if (err.code !== 'EXDEV') {
+        throw new Error(`Failed to move file ${filename}: ${err.message}`);
+      }
       try {
-        fs.copyFileSync(srcPath, destPath);
-      } catch (err: any) {
+        await fs.promises.copyFile(srcPath, destPath);
+        await fs.promises.unlink(srcPath);
+      } catch (moveErr: any) {
         throw new Error(
-          `Failed to copy model file ${filename}: ${err.message}`,
+          `Failed to move file ${filename} across volumes: ${moveErr.message}`,
         );
       }
     }
+  };
+
+  // Move model files one by one: sequential keeps EXDEV fallbacks simple
+  // and lets a mid-way failure leave an obvious part-moved state.
+  for (const srcPath of payload.modelPaths) {
+    // eslint-disable-next-line no-await-in-loop
+    await moveFile(srcPath, modelDir);
   }
 
-  // Copy projector files into a 'projectors' subfolder
+  // Move projector files into a 'projectors' subfolder
   if (payload.projectorPaths.length > 0) {
     const projectorDir = path.join(modelDir, 'projectors');
 
@@ -391,23 +528,27 @@ export function registerLocalModel(payload: {
     }
 
     for (const srcPath of payload.projectorPaths) {
-      if (!fs.existsSync(srcPath)) {
-        throw new Error(`Projector file not found: ${srcPath}`);
-      }
+      // eslint-disable-next-line no-await-in-loop
+      await moveFile(srcPath, projectorDir);
+    }
+  }
 
-      const filename = path.basename(srcPath);
-      const destPath = path.join(projectorDir, filename);
+  // Merge the moved parts with llama-gguf-split, identical to the
+  // post-download merge (same progress events, same cancel channel).
+  if (payload.mergeParts) {
+    const partNames = payload.modelPaths
+      .map((p) => path.basename(p))
+      .filter((f) => SPLIT_PART_RE.test(f))
+      .sort((a, b) => a.localeCompare(b));
 
-      // Skip if already in the destination
-      if (path.resolve(srcPath) !== path.resolve(destPath)) {
-        try {
-          fs.copyFileSync(srcPath, destPath);
-        } catch (err: any) {
-          throw new Error(
-            `Failed to copy projector file ${filename}: ${err.message}`,
-          );
-        }
-      }
+    if (partNames.length > 1) {
+      // Hoisted function declaration below; safe to call from here.
+      // eslint-disable-next-line no-use-before-define
+      await mergeSplitParts(
+        `${authorFolder}/${modelFolderName}`,
+        partNames[0],
+        win,
+      );
     }
   }
 
@@ -863,22 +1004,8 @@ export function listLocalModels(): LocalModel[] {
         pathParts.length >= 3 ? `${author}/${modelName}` : modelName;
 
       // Extract details from the filename
-      const lowerName = filename.toLowerCase();
-      const isProjector = lowerName.includes('mmproj');
-      let quant = 'Unknown';
-
-      if (isProjector) {
-        const pMatch = filename.match(/mmproj-([^.]+)\.gguf/i);
-        quant = pMatch ? pMatch[1].toUpperCase() : 'MMPROJ';
-      } else {
-        const qMatch = filename.match(/(?:q|iq|fp|bf)\d+(?:_[a-z0-9_]+)?/i);
-        if (qMatch) {
-          quant = qMatch[0].toUpperCase();
-        } else {
-          const fallback = filename.match(/(?:-|\.)([^.]+)\.gguf$/i);
-          if (fallback) quant = fallback[1].toUpperCase();
-        }
-      }
+      const { quantization: quant, isProjector } =
+        describeGgufFilename(filename);
 
       models.push({
         filename,
@@ -893,11 +1020,41 @@ export function listLocalModels(): LocalModel[] {
     }
   });
 
+  // Models registered with 'keep' live in the user's own folders: pull them
+  // from the registry so they list like any other local model, but flagged
+  // so the UI can tag them and delete can leave the originals alone.
+  for (const entry of readExternalRegistry()) {
+    try {
+      const stats = fs.statSync(entry.filepath);
+      const filename = path.basename(entry.filepath);
+      const { quantization: quant, isProjector } =
+        describeGgufFilename(filename);
+
+      models.push({
+        filename,
+        filepath: entry.filepath,
+        sizeBytes: stats.size,
+        lastModified: stats.mtime.toISOString(),
+        generalName: `${entry.author}/${entry.modelName}`,
+        quantization: quant,
+        isProjector,
+        isExternalDir: true,
+      });
+    } catch {
+      // The user moved or deleted the original file; skip it for now. The
+      // registration stays so putting the file back restores the model.
+    }
+  }
+
   return models as LocalModel[];
 }
 
 export function deleteLocalModel(identifier: string): boolean {
   const modelsDir = getModelsDirectory();
+
+  // Keep-in-place models live in the user's own folders: "deleting" one
+  // drops the registration only, never the file itself.
+  if (removeExternalRegistration(identifier)) return true;
 
   let foundPath: string | null = null;
 

@@ -245,3 +245,13 @@ export function saveSettings(
 export function getModelsDirectory(): string {
   return loadSettings().modelsDirectory;
 }
+
+/** Resolve a profile/speech model reference to an absolute path. References
+ *  are models-dir-relative for library models, but keep-in-place (external
+ *  directory) models are stored as absolute paths and resolve as-is. */
+export function resolveUnderModelsDir(relative: string): string {
+  const trimmed = (relative ?? '').trim();
+  return path.isAbsolute(trimmed)
+    ? trimmed
+    : path.join(getModelsDirectory(), trimmed);
+}
