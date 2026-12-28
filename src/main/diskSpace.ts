@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import si from 'systeminformation';
+import * as si from 'systeminformation';
 import { getModelsDirectory } from './settings';
 
 export interface DiskSpace {

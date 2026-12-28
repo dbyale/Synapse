@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import path from 'path';
 import util from 'util';
 import { exec } from 'child_process';
-import si from 'systeminformation';
+import * as si from 'systeminformation';
 import {
   loadSettings,
   saveSettings,

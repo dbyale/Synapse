@@ -3,9 +3,16 @@ import path from 'path';
 import fs from 'fs';
 import util from 'util';
 import { exec } from 'child_process';
-import si from 'systeminformation';
+import * as si from 'systeminformation';
 import { getModelsDirectory, loadSettings } from './settings';
 import { getLlamaVersion } from './backendVersions';
+
+// systeminformation v6 dropped the `Systeminformation` namespace of v5 in
+// favour of per-function types. Derive the GPU controller shape from the
+// function that returns it so this stays correct across library versions.
+type GraphicsControllerData = Awaited<
+  ReturnType<typeof si.graphics>
+>['controllers'][number];
 import type {
   BackendDownload,
   BackendInfo,
@@ -98,12 +105,12 @@ async function getLinuxDistro(): Promise<string | null> {
 }
 
 function hasNvidia(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): boolean {
   return gpus.some((g) => g.vendor.toLowerCase().includes('nvidia'));
 }
 
-function hasAmd(gpus: si.Systeminformation.GraphicsControllerData[]): boolean {
+function hasAmd(gpus: GraphicsControllerData[]): boolean {
   return gpus.some((g) => {
     const vendor = g.vendor.toLowerCase();
     return (
@@ -115,13 +122,13 @@ function hasAmd(gpus: si.Systeminformation.GraphicsControllerData[]): boolean {
 }
 
 function hasIntelGpu(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): boolean {
   return gpus.some((g) => g.vendor.toLowerCase().includes('intel'));
 }
 
 function hasQualcomm(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): boolean {
   return gpus.some(
     (g) =>
@@ -131,7 +138,7 @@ function hasQualcomm(
 }
 
 function hasIntelNpuControllers(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): boolean {
   return gpus.some((g) => {
     const model = g.model.toLowerCase();
@@ -150,7 +157,7 @@ const INTEL_NPU_DEVICE_IDS = ['7D1D', '643E', '7E46', '7771'];
 let npuDetectionCache: boolean | null = null;
 
 async function detectIntelNpuUncached(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): Promise<boolean> {
   if (process.platform === 'darwin') return false;
 
@@ -205,7 +212,7 @@ async function detectIntelNpuUncached(
 }
 
 async function detectIntelNpu(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): Promise<boolean> {
   if (npuDetectionCache !== null) return npuDetectionCache;
   npuDetectionCache = await detectIntelNpuUncached(gpus);
@@ -213,7 +220,7 @@ async function detectIntelNpu(
 }
 
 function hasDiscreteGpu(
-  gpus: si.Systeminformation.GraphicsControllerData[],
+  gpus: GraphicsControllerData[],
 ): boolean {
   return gpus.some((g) => !g.vramDynamic && (g.vram ?? 0) > 0);
 }
@@ -548,7 +555,7 @@ function tagOtherTarget(
 export async function getBackendInfo(): Promise<BackendInfo> {
   const { platform, arch } = process;
 
-  let gpuList: si.Systeminformation.GraphicsControllerData[] = [];
+  let gpuList: GraphicsControllerData[] = [];
   try {
     const gpu = await si.graphics();
     gpuList = gpu.controllers || [];

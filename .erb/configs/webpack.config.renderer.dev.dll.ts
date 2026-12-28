@@ -36,7 +36,12 @@ const configuration: webpack.Configuration = {
   module: require('./webpack.config.renderer.dev').default.module,
 
   entry: {
-    renderer: Object.keys(dependencies || {}),
+    // @modelcontextprotocol/sdk ships no root entry point (deep imports
+    // only) and is used exclusively by the main process, so it must not be
+    // bundled as a bare renderer DLL entry.
+    renderer: Object.keys(dependencies || {}).filter(
+      (dep) => dep !== '@modelcontextprotocol/sdk',
+    ),
   },
 
   output: {

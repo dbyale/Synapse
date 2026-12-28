@@ -718,7 +718,9 @@ function MessageViewInner({
   const isFailedUser = msg.role === 'user' && !!msg.failed;
   const failedTooltip =
     msg.error ||
-    FAILED_MESSAGE_TOOLTIPS[msg.errorCode] ||
+    (msg.errorCode !== undefined
+      ? FAILED_MESSAGE_TOOLTIPS[msg.errorCode]
+      : undefined) ||
     FAILED_MESSAGE_FALLBACK_TOOLTIP;
 
   // Inline edit state (ChatGPT-style): editing replaces the message in place
