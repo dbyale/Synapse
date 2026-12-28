@@ -17,6 +17,7 @@ const COMPANY_LOGOS: Record<
   React.FunctionComponent<React.SVGProps<SVGSVGElement>>
 > = {
   llama: MetaLogo,
+  muse: MetaLogo,
   gemma: GoogleLogo,
   qwen: QwenLogo,
   deepseek: DeepseekLogo,
