@@ -15,6 +15,7 @@ import type {
   McpTransportKind,
 } from '../shared/mcp';
 import type { FailureLog } from '../shared/serverErrors';
+import type { MemoryNode, MemoryTree } from '../shared/memoryTypes';
 import type {
   LocalAsrModel,
   SpeechContextBudget,
@@ -41,6 +42,17 @@ export type {
   SpeechTranscribeResult,
   SpeechUsage,
 } from '../shared/speechTypes';
+
+export type { MemoryNode, MemoryTree } from '../shared/memoryTypes';
+
+export interface MemoryMutationResponse {
+  success: boolean;
+  /** The whole tree after the change — the editor adopts it directly. */
+  tree?: MemoryTree;
+  /** The created/updated node, when the mutation produced one. */
+  node?: MemoryNode;
+  error?: string;
+}
 
 export type BinaryKind = 'backend' | 'python';
 
@@ -318,12 +330,7 @@ export interface ToolchainProbe {
 }
 
 export type ToolProgressPhase =
-  | 'downloading'
-  | 'extracting'
-  | 'verifying'
-  | 'elevated'
-  | 'done'
-  | 'failed';
+  'downloading' | 'extracting' | 'verifying' | 'elevated' | 'done' | 'failed';
 
 export interface ToolProgressEvent {
   id: 'cmake' | 'compiler' | 'vulkan' | 'cuda';
@@ -409,26 +416,14 @@ export interface PythonInfo {
 }
 
 export type PythonPackageGroup =
-  | 'scientific'
-  | 'plotting'
-  | 'http'
-  | 'search'
-  | 'documents'
-  | 'other';
+  'scientific' | 'plotting' | 'http' | 'search' | 'documents' | 'other';
 
 export type PythonPackageInstallStatus =
-  | 'installed'
-  | 'missing'
-  | 'queued'
-  | 'installing'
-  | 'failed';
+  'installed' | 'missing' | 'queued' | 'installing' | 'failed';
 
 /** Current stage of an in-flight package install. */
 export type PythonPackagePhase =
-  | 'resolving'
-  | 'downloading'
-  | 'installing'
-  | 'compiling';
+  'resolving' | 'downloading' | 'installing' | 'compiling';
 
 export interface PythonPackageInfo {
   id: string;
@@ -666,6 +661,47 @@ declare global {
         pinned: boolean,
       ) => Promise<SavedSession | null>;
       chatDeleteSession: (sessionId: string) => Promise<{ success: boolean }>;
+      // Memory trees (per profile). Mutations answer with the whole tree.
+      memoryGetTree: (profileId: string) => Promise<{
+        success: boolean;
+        tree?: MemoryTree;
+        error?: string;
+      }>;
+      memoryCreateNode: (
+        profileId: string,
+        opts: { parentId?: string; title: string },
+      ) => Promise<MemoryMutationResponse>;
+      memoryUpdateNode: (
+        profileId: string,
+        opts: { nodeId: string; title?: string; content?: string },
+      ) => Promise<MemoryMutationResponse>;
+      memoryDeleteNode: (
+        profileId: string,
+        nodeId: string,
+      ) => Promise<MemoryMutationResponse>;
+      memoryMoveNode: (
+        profileId: string,
+        opts: {
+          nodeId: string;
+          newParentId: string;
+          beforeSiblingId?: string;
+        },
+      ) => Promise<MemoryMutationResponse>;
+      memoryDeleteProfile: (profileId: string) => Promise<{
+        success: boolean;
+        error?: string;
+      }>;
+      // Verbatim system prompt the AI received (loaded profile), for the
+      // chat's "System Prompt" row preview modal. `profile`/`core` are the same
+      // text split at the injected Core Memory heading.
+      chatGetSystemPromptPreview: () => Promise<{
+        success: boolean;
+        text?: string;
+        profile?: string;
+        core?: string;
+        toolNames?: string[];
+        error?: string;
+      }>;
       chatDeleteMessage: (
         sessionId: string,
         messageId: number,

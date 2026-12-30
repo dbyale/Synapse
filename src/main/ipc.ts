@@ -35,8 +35,10 @@ import {
   resumePausedModelDownloads,
 } from '../renderer/utils/models';
 import * as chatService from './chat';
+import { composeSystemPromptParts } from './chatPrompt';
 import * as speechService from './speech';
 import * as sessionStore from './sessionStore';
+import { getMemoryManager } from './functions/memory';
 import * as usageService from './usage';
 import {
   getOrRunOptimizer,
@@ -728,6 +730,78 @@ export function registerIpcHandlers(win: BrowserWindow): void {
   ipcMain.handle('chat:deleteSession', (_event, sessionId: string) => {
     chatService.deleteSession(sessionId);
     return { success: true };
+  });
+
+  // ── Memory: per-profile trees, edited from Profile -> System Prompt ──
+  // Mutations return the whole updated tree so the editor can adopt it in
+  // one step; memories are stored per profile and never in the profile JSON.
+  const memoryStore = getMemoryManager();
+
+  ipcMain.handle('memory:getTree', (_event, profileId: string) => {
+    try {
+      return { success: true, tree: memoryStore.getTree(profileId) };
+    } catch (err: any) {
+      return { success: false, error: err?.message ?? 'Unknown error' };
+    }
+  });
+
+  ipcMain.handle(
+    'memory:createNode',
+    (_event, profileId: string, opts: { parentId?: string; title: string }) => {
+      return memoryStore.createNode(profileId, opts);
+    },
+  );
+
+  ipcMain.handle(
+    'memory:updateNode',
+    (
+      _event,
+      profileId: string,
+      opts: { nodeId: string; title?: string; content?: string },
+    ) => {
+      return memoryStore.updateNode(profileId, opts);
+    },
+  );
+
+  ipcMain.handle(
+    'memory:deleteNode',
+    (_event, profileId: string, nodeId: string) => {
+      return memoryStore.deleteNode(profileId, nodeId);
+    },
+  );
+
+  ipcMain.handle(
+    'memory:moveNode',
+    (
+      _event,
+      profileId: string,
+      opts: { nodeId: string; newParentId: string; beforeSiblingId?: string },
+    ) => {
+      return memoryStore.moveNode(profileId, opts);
+    },
+  );
+
+  ipcMain.handle('memory:deleteProfile', (_event, profileId: string) => {
+    return memoryStore.deleteProfileMemories(profileId);
+  });
+
+  // Verbatim system prompt preview: what the AI actually received for the
+  // loaded profile — variables substituted, Core Memory injected — plus the
+  // same text split into the two sections the modal labels, and the tool
+  // names attached to the request.
+  ipcMain.handle('chat:getSystemPromptPreview', () => {
+    try {
+      const sections = chatService.getCurrentSystemPromptSections();
+      return {
+        success: true,
+        text: composeSystemPromptParts(sections.profile, sections.core),
+        profile: sections.profile,
+        core: sections.core,
+        toolNames: chatService.getActiveToolNames(),
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message ?? 'Unknown error' };
+    }
   });
 
   ipcMain.handle(

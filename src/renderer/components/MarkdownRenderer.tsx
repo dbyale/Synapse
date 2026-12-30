@@ -16,6 +16,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { Components } from 'react-markdown';
 import ConfirmDialog from './ConfirmDialog';
+import { insertHardBreaks } from '../utils/markdownBreaks';
 
 type Props = {
   content: string;
@@ -24,6 +25,13 @@ type Props = {
   baseUrl?: string;
   /** Parse raw HTML embedded in the markdown (e.g. HuggingFace READMEs). */
   allowHtml?: boolean;
+  /**
+   * Render each single newline as a line break. Markdown treats a lone newline
+   * as a soft break and joins the lines, which is right for prose but wrong for
+   * text authored one item per line — memory bodies, system prompts and the
+   * sub-memory map all lose their shape without it.
+   */
+  hardBreaks?: boolean;
 };
 
 function resolveUrl(baseUrl: string | undefined, url: string): string {
@@ -156,8 +164,12 @@ function MarkdownRenderer({
   onImageClick,
   baseUrl,
   allowHtml,
+  hardBreaks,
 }: Props) {
-  const cleaned = content.replace(/^\n+/, '');
+  const cleaned = (hardBreaks ? insertHardBreaks(content) : content).replace(
+    /^\n+/,
+    '',
+  );
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
 
   const urlTransform = useCallback(
@@ -250,6 +262,7 @@ MarkdownRenderer.defaultProps = {
   onImageClick: undefined,
   baseUrl: undefined,
   allowHtml: false,
+  hardBreaks: false,
 };
 
 export default memo(
@@ -258,5 +271,6 @@ export default memo(
     prev.content === next.content &&
     prev.onImageClick === next.onImageClick &&
     prev.baseUrl === next.baseUrl &&
-    prev.allowHtml === next.allowHtml,
+    prev.allowHtml === next.allowHtml &&
+    prev.hardBreaks === next.hardBreaks,
 );

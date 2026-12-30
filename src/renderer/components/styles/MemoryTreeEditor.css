@@ -1,0 +1,326 @@
+/* Memory tree browser/editor (MemoryTreeEditor.tsx) — lives on the
+   EditProfileModal System Prompt page. */
+
+.mte-root {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mte-root--unavailable {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+
+.mte-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.mte-note strong {
+  color: var(--text-primary);
+}
+
+.mte-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+
+.mte-tree {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: 6px 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.mte-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.mte-spin {
+  animation: mte-spin 1s linear infinite;
+}
+
+@keyframes mte-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mte-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.mte-row:hover {
+  background: var(--bg-hover);
+}
+
+.mte-row--selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.mte-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.mte-chevron:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.mte-chevron--spacer {
+  cursor: default;
+}
+
+.mte-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 14px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  min-width: 0;
+  /* The row itself is the button; the label stretches so there is no
+     dead zone between the title and the hover actions. */
+  flex: 1 1 auto;
+}
+
+.mte-row-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mte-core-badge {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.mte-core-chip {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px;
+  padding: 1px 7px;
+  flex: 0 0 auto;
+}
+
+.mte-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.mte-row:hover .mte-row-actions,
+.mte-row--selected .mte-row-actions {
+  opacity: 1;
+}
+
+.mte-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.mte-action-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mte-action-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mte-action-btn--danger:hover {
+  color: var(--warning);
+}
+
+.mte-action-btn--confirm {
+  width: auto;
+  padding: 0 8px;
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning);
+}
+
+.mte-confirm-label {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mte-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: 12px;
+}
+
+.mte-title-input {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+  box-sizing: border-box;
+}
+
+.mte-title-input:focus {
+  border-color: var(--accent);
+}
+
+.mte-content {
+  min-height: 160px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* Edit/Preview switch above the body. Memory bodies are markdown, and the
+   preview is the same MarkdownRenderer the chat uses, so what is written here
+   reads there the way it reads here. */
+.mte-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mte-mode-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+
+.mte-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.mte-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.mte-mode-btn--on {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mte-mode-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mte-preview {
+  min-height: 160px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  color: var(--text-primary);
+}
+
+.mte-preview-empty {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.mte-editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mte-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--accent);
+  color: var(--bg-primary);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.mte-save-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mte-dirty-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}

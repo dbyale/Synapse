@@ -20,6 +20,8 @@ import {
   setProfileToolSettings,
   updateRuntimeSettings,
 } from './extensionSettings';
+import { getCoreMemoryPromptText } from './functions/memory';
+import { assertSystemHead, composeSystemPromptParts } from './chatPrompt';
 import {
   getOrRunOptimizer,
   FitCancelledError,
@@ -506,8 +508,7 @@ function getSessionState(sessionId: string): SessionStream | null {
     // over the message's joined prose); unresolvable markers are dropped.
     const messages = stored.messages.map((m) => {
       const legacy = (m as any)?.contextSpliceAt as
-        | { segId?: string; offset?: number }
-        | undefined;
+        { segId?: string; offset?: number } | undefined;
       if (!legacy || typeof legacy.offset !== 'number') {
         if (legacy !== undefined) {
           const cleaned = { ...m };
@@ -1678,6 +1679,71 @@ function substituteSystemPromptVariables(
   );
 }
 
+/**
+ * The two pieces of the prompt for a profile: its own system prompt with
+ * variables substituted, and its Core Memory — the root of its memory tree —
+ * already including the names and tags of every sub-memory beneath it so the AI
+ * always sees the whole map. A profile whose Core Memory has neither content
+ * nor sub-memories gets an empty core, so its prompt is sent exactly as before
+ * and the heading only costs tokens when there is something to say.
+ */
+function composeSystemPromptSections(profile: Profile | null): {
+  base: string;
+  core: string;
+} {
+  const base = substituteSystemPromptVariables(
+    profile?.systemPrompt ?? '',
+    profile,
+  );
+  if (!profile) return { base, core: '' };
+  return { base, core: getCoreMemoryPromptText(profile.id) };
+}
+
+/**
+ * The prompt actually sent to the server: the profile's instructions followed
+ * by the Core Memory block under chatPrompt's heading, when there is one.
+ */
+function composeSystemPrompt(profile: Profile | null): string {
+  const { base, core } = composeSystemPromptSections(profile);
+  return composeSystemPromptParts(base, core);
+}
+
+/**
+ * The same prompt split into the two parts the preview modal labels: the
+ * profile's own instructions and the Core Memory block (already including its
+ * sub-memory map) that goes under the heading. Split at the source instead of
+ * re-parsing the composed string, so a profile or memory body that happens to
+ * contain a "Core Memory:" line cannot move the boundary.
+ */
+export function getCurrentSystemPromptSections(): {
+  profile: string;
+  core: string;
+} {
+  if (!currentProfile) return { profile: currentSystemPrompt, core: '' };
+  const { base, core } = composeSystemPromptSections(currentProfile);
+  return { profile: base, core };
+}
+
+/**
+ * The exact system prompt text the AI is being sent: recomposed from the
+ * store right now (variables substituted, Core Memory injected), mirroring
+ * what sendMessage asserts at the head of every request. '' when nothing
+ * could be composed. The chat's "System Prompt" row opens a modal showing
+ * this verbatim, so what you see is literally what the AI sees.
+ */
+export function getCurrentSystemPromptText(): string {
+  return currentProfile
+    ? composeSystemPrompt(currentProfile)
+    : currentSystemPrompt;
+}
+
+/** Names of the tools currently offered to the AI, for the preview row. */
+export function getActiveToolNames(): string[] {
+  return activeTools
+    .map((t: any) => t?.function?.name ?? t?.name ?? '')
+    .filter((name: string) => !!name);
+}
+
 export async function preloadSystemPrompt(
   systemPrompt: string,
   tools: any[],
@@ -1737,10 +1803,9 @@ export async function preloadSystemPrompt(
       messages: [
         {
           role: 'system',
-          content: substituteSystemPromptVariables(
-            systemPrompt,
-            currentProfile,
-          ),
+          content: currentProfile
+            ? composeSystemPrompt(currentProfile)
+            : substituteSystemPromptVariables(systemPrompt, null),
         },
       ],
       max_tokens: 1,
@@ -2011,10 +2076,7 @@ async function loadExternalProfile(
 
   activeTools = buildActiveToolList(profile, vision);
 
-  const resolvedSystemPrompt = substituteSystemPromptVariables(
-    profile.systemPrompt,
-    profile,
-  );
+  const resolvedSystemPrompt = composeSystemPrompt(profile);
   const systemTokens = (await tokenize(resolvedSystemPrompt)) ?? 0;
   const toolTokens =
     activeTools.length > 0
@@ -2539,10 +2601,7 @@ export async function loadProfile(
         );
       }
 
-      const resolvedSystemPrompt = substituteSystemPromptVariables(
-        profile.systemPrompt,
-        profile,
-      );
+      const resolvedSystemPrompt = composeSystemPrompt(profile);
       const systemTokens = (await tokenize(resolvedSystemPrompt)) ?? 0;
       const toolTokens =
         activeTools.length > 0
@@ -3827,17 +3886,21 @@ export async function sendMessage(
   nextMessages.push(userMsg);
   s.messages = nextMessages;
 
-  // Ensure conversation history includes the current system prompt
-  if (s.history[0]?.role !== 'system' && currentSystemPrompt) {
-    const sysEntry: ChatHistoryMsg = {
-      role: 'system',
-      content: currentSystemPrompt,
-    };
-    const sysDisplayId = nextMessages.find((m) => m.role === 'system')?.id;
-    if (sysDisplayId !== undefined) sysEntry.msgId = sysDisplayId;
-    s.history = [sysEntry, ...s.history];
-  }
+  // Always (re)assert the system prompt at the head of the history, freshly
+  // composed from the store right now. Two older designs broke that: the
+  // prompt was composed once at profile load (so Core Memory added or
+  // edited afterwards never reached the model), and the first send stored
+  // that copy as history[0] where it then lived forever — restored sessions
+  // and the tool loop reused the stale entry. currentProfile is the loaded
+  // profile (null only while none is loaded; then the previously composed
+  // text is the best we have, '' when there truly is none).
+  s.history = assertSystemHead(
+    s.history,
+    currentProfile ? composeSystemPrompt(currentProfile) : currentSystemPrompt,
+    nextMessages.find((m) => m.role === 'system')?.id,
+  );
   s.history.push({ role: 'user', content: userContent, msgId: userMsg.id });
+
   persistSessionState(sessionId);
 
   // Pre-send shift: the new user turn just landed and nothing has been

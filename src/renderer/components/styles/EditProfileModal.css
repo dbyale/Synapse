@@ -558,6 +558,12 @@
   border-color: var(--accent);
 }
 
+.epm-memory-section {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+}
+
 .epm-textarea--editor {
   white-space: pre-wrap;
   word-wrap: break-word;

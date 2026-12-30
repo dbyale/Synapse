@@ -1,91 +1,84 @@
-import { readFile, writeFile, readdir, unlink, mkdir } from 'fs/promises';
-import { existsSync } from 'fs';
-import { join, parse } from 'path';
+// Per-profile memory trees.
+//
+// Each profile owns one tree (see src/shared/memoryTypes.ts) stored as a JSON
+// document at <userData>/memory/<profileId>.json — a profile's memories never
+// touch the profile JSON in localStorage, and never leave the machine through
+// .synprofile exports. The tree root is the profile's Core Memory, the node
+// chat.ts appends to every system prompt.
+//
+// Older builds stored a flat pile of markdown files with frontmatter in
+// <userData>/memories/; that folder is neither read nor removed here — the new
+// store deliberately lives in its own `memory` directory.
+
 import { app } from 'electron';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
+import { randomUUID } from 'crypto';
+import { join } from 'path';
+import {
+  MemoryLocated,
+  MemoryNode,
+  MemoryTree,
+  SubMemorySummary,
+  createCoreMemoryNode,
+  findNodeById,
+  flattenTree,
+  isSelfOrDescendant,
+  listSubMemories,
+  renderSubMemories,
+  siblingTitleTaken,
+} from '../../shared/memoryTypes';
+
+// Profile ids come from the renderer (Date.now strings, uuids from imports).
+// They become file names, so refuse anything that could escape the directory.
+function isSafeProfileId(profileId: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(profileId);
+}
+
+// ──────────────────────────────────────────────
+// Public types
+// ──────────────────────────────────────────────
+
+export interface MemoryMutationResult {
+  success: boolean;
+  /** The whole tree after the change, so renderers can just adopt it. */
+  tree?: MemoryTree;
+  node?: MemoryNode;
+  error?: string;
+}
+
+export interface MemorySearchResult {
+  id: string;
+  title: string;
+  type: string;
+  tags: string[];
+  /** Titles from the root down to (and including) this node. */
+  path: string[];
+  snippet: string;
+  /** Every sub-memory beneath this node: name + tags + depth. */
+  children: SubMemorySummary[];
+  created: string;
+  modified: string;
+}
 
 // ──────────────────────────────────────────────
 // Internal helpers
 // ──────────────────────────────────────────────
 
-interface ParsedFrontmatter {
-  frontmatter: Record<string, string>;
-  body: string;
-}
-
-function parseFrontmatter(content: string): ParsedFrontmatter {
-  const lines = content.split('\n');
-  if (lines.length < 2 || lines[0].trim() !== '---') {
-    return { frontmatter: {}, body: content };
-  }
-  const endIndex = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
-  if (endIndex === -1) return { frontmatter: {}, body: content };
-  const frontmatter: Record<string, string> = {};
-  for (let i = 1; i < endIndex; i++) {
-    const match = lines[i].match(/^([^:]+):\s*(.*)$/);
-    if (match) frontmatter[match[1].trim()] = match[2].trim();
-  }
-  const body = lines
-    .slice(endIndex + 1)
-    .join('\n')
-    .trim();
-  return { frontmatter, body };
-}
-
-function buildMarkdown(opts: {
-  title: string;
-  body: string;
-  type?: string;
-  tags?: string[];
-  created: string;
-  modified: string;
-}): string {
-  const lines = ['---'];
-  lines.push(`title: ${opts.title}`);
-  if (opts.type) lines.push(`type: ${opts.type}`);
-  if (opts.tags && opts.tags.length > 0)
-    lines.push(`tags: ${opts.tags.join(', ')}`);
-  lines.push(`created: ${opts.created}`);
-  lines.push(`modified: ${opts.modified}`);
-  lines.push('---');
-  lines.push('');
-  lines.push(opts.body);
-  return lines.join('\n');
-}
-
-function parseTags(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((t) => t.trim())
-    .filter(Boolean);
-}
-
-function extractWikiLinks(content: string): string[] {
-  const links: string[] = [];
-  const regex = /\[\[([^\]]+)\]\]/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(content)) !== null) links.push(match[1].trim());
-  return [...new Set(links)];
-}
-
-function sanitizeFilename(title: string): string {
-  return (
-    title
-      .toLowerCase()
-      .replace(/[^a-z0-9\s-]/g, '')
-      .replace(/\s+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '') + '.md'
-  );
-}
-
 function createSnippet(body: string, query?: string, maxLen = 150): string {
   if (!body) return '';
   if (!query)
-    return body.length > maxLen ? body.slice(0, maxLen) + '...' : body;
+    return body.length > maxLen ? `${body.slice(0, maxLen)}...` : body;
   const q = query.toLowerCase();
   const idx = body.toLowerCase().indexOf(q);
   if (idx === -1)
-    return body.length > maxLen ? body.slice(0, maxLen) + '...' : body;
+    return body.length > maxLen ? `${body.slice(0, maxLen)}...` : body;
   const start = Math.max(0, idx - 40);
   const end = Math.min(body.length, idx + q.length + 60);
   let snippet = '';
@@ -95,21 +88,41 @@ function createSnippet(body: string, query?: string, maxLen = 150): string {
   return snippet;
 }
 
-// ──────────────────────────────────────────────
-// Public types
-// ──────────────────────────────────────────────
-
-export interface MemoryMeta {
-  title: string;
-  type: string;
-  tags: string[];
-  created: string;
-  modified: string;
+function normalizeTags(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  return [
+    ...new Set(
+      tags.map((t) => (typeof t === 'string' ? t.trim() : '')).filter(Boolean),
+    ),
+  ];
 }
 
-export interface MemoryItem extends MemoryMeta {
-  snippet: string;
-  related_memories: string[];
+/** Rebuild a node read from disk, tolerating fields older files lack. */
+function reviveNode(raw: unknown, isRoot: boolean): MemoryNode {
+  const n = (raw ?? {}) as Partial<MemoryNode>;
+  const now = new Date().toISOString();
+  return {
+    id: isRoot ? 'core' : String(n.id || randomUUID()),
+    title: typeof n.title === 'string' && n.title.trim() ? n.title : 'Untitled',
+    content: typeof n.content === 'string' ? n.content : '',
+    type: typeof n.type === 'string' && n.type ? n.type : undefined,
+    tags: normalizeTags(n.tags),
+    children: Array.isArray(n.children)
+      ? n.children.map((c) => reviveNode(c, false))
+      : [],
+    created: typeof n.created === 'string' ? n.created : now,
+    modified: typeof n.modified === 'string' ? n.modified : now,
+  };
+}
+
+/** The node whose `children` contains `child`, or null for the root. */
+function findParentOf(tree: MemoryTree, child: MemoryNode): MemoryNode | null {
+  const walk = (node: MemoryNode): MemoryNode | null => {
+    if (node.children.some((c) => c.id === child.id)) return node;
+    const hit = node.children.map(walk).find(Boolean);
+    return hit ?? null;
+  };
+  return walk(tree.root);
 }
 
 // ──────────────────────────────────────────────
@@ -119,136 +132,160 @@ export interface MemoryItem extends MemoryMeta {
 export class MemoryManager {
   private baseDir: string;
 
+  private cache = new Map<string, MemoryTree>();
+
   constructor(baseDir?: string) {
-    this.baseDir = baseDir || join(app.getPath('userData'), 'memories');
+    this.baseDir = baseDir || join(app.getPath('userData'), 'memory');
   }
 
-  private async ensureDir(): Promise<void> {
-    if (!existsSync(this.baseDir))
-      await mkdir(this.baseDir, { recursive: true });
+  private filePath(profileId: string): string {
+    if (!isSafeProfileId(profileId))
+      throw new Error(`Invalid profile id for memory storage: ${profileId}`);
+    return join(this.baseDir, `${profileId}.json`);
   }
 
-  private async readFileMeta(filePath: string) {
-    const content = await readFile(filePath, 'utf-8');
-    const { frontmatter, body } = parseFrontmatter(content);
-    const title = frontmatter['title'] || parse(filePath).name;
-    return {
-      title,
-      type: frontmatter['type'] || '',
-      tags: parseTags(frontmatter['tags'] || ''),
-      created: frontmatter['created'] || '',
-      modified: frontmatter['modified'] || '',
-      content: body,
-    };
+  /** Load (or lazily create) the profile's tree. */
+  getTree(profileId: string): MemoryTree {
+    const cached = this.cache.get(profileId);
+    if (cached) return cached;
+    const filePath = this.filePath(profileId);
+    let tree: MemoryTree;
+    if (existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(filePath, 'utf-8'));
+        const root = reviveNode(parsed?.root ?? parsed, true);
+        root.id = 'core';
+        tree = { version: 1, root };
+      } catch {
+        // Corrupted store: start fresh rather than brick the profile's memory.
+        tree = { version: 1, root: createCoreMemoryNode() };
+      }
+    } else {
+      tree = { version: 1, root: createCoreMemoryNode() };
+    }
+    this.cache.set(profileId, tree);
+    return tree;
   }
 
-  async saveMemory(
-    title: string,
-    content: string,
-    type?: string,
-    tags?: string[],
-  ): Promise<{
-    success: boolean;
-    title: string;
-    file: string;
-    created?: string;
-    error?: string;
-  }> {
+  private persist(profileId: string): void {
+    const filePath = this.filePath(profileId);
+    const tree = this.cache.get(profileId);
+    if (!tree) return;
+    if (!existsSync(this.baseDir)) mkdirSync(this.baseDir, { recursive: true });
+    // Atomic like sessionStore: write beside, rename over.
+    const tmp = `${filePath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(tree, null, 2), 'utf-8');
+    renameSync(tmp, filePath);
+  }
+
+  /** The Core Memory body, for chat.ts's system-prompt composition. */
+  getCoreContent(profileId: string): string {
+    if (!isSafeProfileId(profileId)) return '';
+    return this.getTree(profileId).root.content;
+  }
+
+  createNode(
+    profileId: string,
+    opts: {
+      parentId?: string;
+      title: string;
+      content?: string;
+      type?: string;
+      tags?: string[];
+    },
+  ): MemoryMutationResult {
     try {
-      if (!title || !title.trim())
+      const title = (opts.title || '').trim();
+      if (!title) return { success: false, error: 'Title is required.' };
+      const tree = this.getTree(profileId);
+      const parent = opts.parentId
+        ? findNodeById(tree, opts.parentId)?.node
+        : tree.root;
+      if (!parent) return { success: false, error: 'Parent memory not found.' };
+      if (siblingTitleTaken(parent, title))
         return {
           success: false,
-          title: '',
-          file: '',
-          error: 'Title is required.',
+          error: `A memory named "${title}" already exists under "${parent.title}".`,
         };
-      if (content === undefined || content === null)
-        return {
-          success: false,
-          title,
-          file: '',
-          error: 'Content is required.',
-        };
-      await this.ensureDir();
-      const filename = sanitizeFilename(title.trim());
-      const filePath = join(this.baseDir, filename);
       const now = new Date().toISOString();
-      let created = now;
-      let finalType = type;
-      let finalTags = tags;
-
-      if (existsSync(filePath)) {
-        try {
-          const existing = await this.readFileMeta(filePath);
-          created = existing.created || now;
-          if (!finalType) finalType = existing.type;
-          if (!finalTags || finalTags.length === 0) finalTags = existing.tags;
-        } catch {
-          // ignore
-        }
-      }
-
-      const markdown = buildMarkdown({
-        title: title.trim(),
-        body: content,
-        type: finalType,
-        tags: finalTags,
-        created,
+      const node: MemoryNode = {
+        id: randomUUID(),
+        title,
+        content: typeof opts.content === 'string' ? opts.content : '',
+        type: opts.type?.trim() || undefined,
+        tags: normalizeTags(opts.tags),
+        children: [],
+        created: now,
         modified: now,
-      });
-      await writeFile(filePath, markdown, 'utf-8');
-      return { success: true, title: title.trim(), file: filename, created };
+      };
+      parent.children.push(node);
+      this.persist(profileId);
+      return { success: true, tree, node };
     } catch (error) {
       return {
         success: false,
-        title,
-        file: '',
         error: error instanceof Error ? error.message : String(error),
       };
     }
   }
 
-  async readMemory(title: string): Promise<{
-    success: boolean;
-    title?: string;
-    type?: string;
-    tags?: string[];
-    content?: string;
-    related_memories?: string[];
-    created?: string;
-    modified?: string;
-    error?: string;
-  }> {
+  updateNode(
+    profileId: string,
+    opts: {
+      nodeId: string;
+      title?: string;
+      content?: string;
+      type?: string;
+      tags?: string[];
+    },
+  ): MemoryMutationResult {
     try {
-      if (!title || !title.trim())
-        return { success: false, error: 'Title is required.' };
-      await this.ensureDir();
-      const filename = sanitizeFilename(title.trim());
-      const filePath = join(this.baseDir, filename);
-      if (!existsSync(filePath))
+      const tree = this.getTree(profileId);
+      const located = findNodeById(tree, opts.nodeId);
+      if (!located) return { success: false, error: 'Memory not found.' };
+      const { node } = located;
+      if (opts.title !== undefined) {
+        const title = opts.title.trim();
+        if (!title) return { success: false, error: 'Title is required.' };
+        // Root has no parent, so it can be renamed freely; everyone else must
+        // stay unique among their siblings.
+        const parent = findParentOf(tree, node);
+        if (parent && siblingTitleTaken(parent, title, node.id))
+          return {
+            success: false,
+            error: `A memory named "${title}" already exists under the same parent.`,
+          };
+        node.title = title;
+      }
+      if (opts.content !== undefined) node.content = opts.content;
+      if (opts.type !== undefined) node.type = opts.type.trim() || undefined;
+      if (opts.tags !== undefined) node.tags = normalizeTags(opts.tags);
+      node.modified = new Date().toISOString();
+      this.persist(profileId);
+      return { success: true, tree, node };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  deleteNode(profileId: string, nodeId: string): MemoryMutationResult {
+    try {
+      const tree = this.getTree(profileId);
+      if (nodeId === tree.root.id)
         return {
           success: false,
-          error: `Memory "${title.trim()}" not found. Use list_memories or search_memories to find available memories.`,
+          error: 'The Core Memory cannot be deleted. Edit it instead.',
         };
-
-      const {
-        title: memTitle,
-        type,
-        tags,
-        created,
-        modified,
-        content,
-      } = await this.readFileMeta(filePath);
-      return {
-        success: true,
-        title: memTitle,
-        type,
-        tags,
-        content,
-        related_memories: extractWikiLinks(content),
-        created,
-        modified,
-      };
+      const located = findNodeById(tree, nodeId);
+      if (!located) return { success: false, error: 'Memory not found.' };
+      const parent = findParentOf(tree, located.node);
+      if (!parent) return { success: false, error: 'Memory not found.' };
+      parent.children = parent.children.filter((c) => c.id !== nodeId);
+      this.persist(profileId);
+      return { success: true, tree };
     } catch (error) {
       return {
         success: false,
@@ -257,142 +294,88 @@ export class MemoryManager {
     }
   }
 
-  async searchMemories(
-    query?: string,
-    type?: string,
-    tag?: string,
-  ): Promise<{
+  /**
+   * Reparent `nodeId` under `newParentId`, optionally inserting before the
+   * child whose id is `beforeSiblingId` (append when absent).
+   */
+  moveNode(
+    profileId: string,
+    opts: { nodeId: string; newParentId: string; beforeSiblingId?: string },
+  ): MemoryMutationResult {
+    try {
+      const tree = this.getTree(profileId);
+      if (opts.nodeId === tree.root.id)
+        return { success: false, error: 'The Core Memory cannot be moved.' };
+      const located = findNodeById(tree, opts.nodeId);
+      const target = findNodeById(tree, opts.newParentId);
+      if (!located) return { success: false, error: 'Memory not found.' };
+      if (!target) return { success: false, error: 'Target parent not found.' };
+      if (isSelfOrDescendant(located.node, target.node))
+        return {
+          success: false,
+          error: 'A memory cannot be moved inside itself.',
+        };
+      if (siblingTitleTaken(target.node, located.node.title, opts.nodeId))
+        return {
+          success: false,
+          error: `A memory named "${located.node.title}" already exists under "${target.node.title}".`,
+        };
+      const oldParent = findParentOf(tree, located.node);
+      if (!oldParent) return { success: false, error: 'Memory not found.' };
+      oldParent.children = oldParent.children.filter(
+        (c) => c.id !== opts.nodeId,
+      );
+      const idx = opts.beforeSiblingId
+        ? target.node.children.findIndex((c) => c.id === opts.beforeSiblingId)
+        : -1;
+      if (idx >= 0) target.node.children.splice(idx, 0, located.node);
+      else target.node.children.push(located.node);
+      located.node.modified = new Date().toISOString();
+      this.persist(profileId);
+      return { success: true, tree, node: located.node };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  listMemories(
+    profileId: string,
+    filters: { type?: string; tag?: string; query?: string } = {},
+  ): {
     success: boolean;
-    results: MemoryItem[];
+    memories: MemorySearchResult[];
     total: number;
     error?: string;
-  }> {
+  } {
     try {
-      await this.ensureDir();
-      if (!existsSync(this.baseDir))
-        return { success: true, results: [], total: 0 };
-      const files = await readdir(this.baseDir);
-      const results: MemoryItem[] = [];
-
-      for (const file of files) {
-        if (!file.endsWith('.md')) continue;
-        try {
-          const {
-            title,
-            type: fileType,
-            tags,
-            created,
-            modified,
-            content,
-          } = await this.readFileMeta(join(this.baseDir, file));
-          const q = (query || '').toLowerCase();
+      const tree = this.getTree(profileId);
+      const q = (filters.query || '').toLowerCase();
+      const memories = flattenTree(tree)
+        .filter(({ node }) => {
+          const matchesType = !filters.type || node.type === filters.type;
+          const matchesTag = !filters.tag || node.tags.includes(filters.tag);
           const matchesQuery =
-            !query ||
-            title.toLowerCase().includes(q) ||
-            fileType.toLowerCase().includes(q) ||
-            content.toLowerCase().includes(q) ||
-            tags.some((t) => t.toLowerCase().includes(q));
-          const matchesType = !type || fileType === type;
-          const matchesTag = !tag || tags.includes(tag);
-          if (matchesQuery && matchesType && matchesTag) {
-            results.push({
-              title,
-              type: fileType,
-              tags,
-              snippet: createSnippet(content, query),
-              related_memories: extractWikiLinks(content),
-              created,
-              modified,
-            });
-          }
-        } catch {
-          // skip unparseable
-        }
-      }
-
-      return { success: true, results, total: results.length };
-    } catch (error) {
-      return {
-        success: false,
-        results: [],
-        total: 0,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
-
-  async deleteMemory(title: string): Promise<{
-    success: boolean;
-    title: string;
-    deleted: boolean;
-    error?: string;
-  }> {
-    try {
-      if (!title || !title.trim())
-        return {
-          success: false,
-          title: '',
-          deleted: false,
-          error: 'Title is required.',
-        };
-      await this.ensureDir();
-      const filename = sanitizeFilename(title.trim());
-      const filePath = join(this.baseDir, filename);
-      if (!existsSync(filePath))
-        return {
-          success: false,
-          title: title.trim(),
-          deleted: false,
-          error: `Memory "${title.trim()}" not found.`,
-        };
-      await unlink(filePath);
-      return { success: true, title: title.trim(), deleted: true };
-    } catch (error) {
-      return {
-        success: false,
-        title,
-        deleted: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
-
-  async listMemories(
-    type?: string,
-    tag?: string,
-  ): Promise<{
-    success: boolean;
-    memories: MemoryMeta[];
-    total: number;
-    error?: string;
-  }> {
-    try {
-      await this.ensureDir();
-      if (!existsSync(this.baseDir))
-        return { success: true, memories: [], total: 0 };
-      const files = await readdir(this.baseDir);
-      const memories: MemoryMeta[] = [];
-
-      for (const file of files) {
-        if (!file.endsWith('.md')) continue;
-        try {
-          const {
-            title,
-            type: fileType,
-            tags,
-            created,
-            modified,
-          } = await this.readFileMeta(join(this.baseDir, file));
-          const matchesType = !type || fileType === type;
-          const matchesTag = !tag || tags.includes(tag);
-          if (matchesType && matchesTag)
-            memories.push({ title, type: fileType, tags, created, modified });
-        } catch {
-          // skip
-        }
-      }
-
-      memories.sort((a, b) => b.modified.localeCompare(a.modified));
+            !q ||
+            node.title.toLowerCase().includes(q) ||
+            node.content.toLowerCase().includes(q) ||
+            (node.type || '').toLowerCase().includes(q) ||
+            node.tags.some((t) => t.toLowerCase().includes(q));
+          return matchesType && matchesTag && matchesQuery;
+        })
+        .map(({ node, path }) => ({
+          id: node.id,
+          title: node.title,
+          type: node.type || '',
+          tags: node.tags,
+          path,
+          snippet: createSnippet(node.content, filters.query),
+          children: listSubMemories(node),
+          created: node.created,
+          modified: node.modified,
+        }));
       return { success: true, memories, total: memories.length };
     } catch (error) {
       return {
@@ -403,8 +386,63 @@ export class MemoryManager {
       };
     }
   }
+
+  /** Remove a deleted profile's tree from disk and cache. */
+  deleteProfileMemories(profileId: string): {
+    success: boolean;
+    error?: string;
+  } {
+    try {
+      if (!isSafeProfileId(profileId))
+        return { success: false, error: 'Invalid profile id.' };
+      this.cache.delete(profileId);
+      const filePath = join(this.baseDir, `${profileId}.json`);
+      if (existsSync(filePath)) unlinkSync(filePath);
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
 }
 
-export function createMemoryManager(baseDir?: string): MemoryManager {
-  return new MemoryManager(baseDir);
+let shared: MemoryManager | null = null;
+
+/** The process-wide store every caller (tools, IPC, chat) shares. */
+export function getMemoryManager(): MemoryManager {
+  if (!shared) shared = new MemoryManager();
+  return shared;
 }
+
+/** Convenience for chat.ts: the Core Memory body ('' when none). */
+export function getCoreMemoryContent(profileId: string): string {
+  try {
+    return getMemoryManager().getCoreContent(profileId);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The text chat.ts injects under the "Core Memory:" heading: the Core Memory
+ * body followed by every sub-memory beneath it (names with their tags,
+ * indented by depth), so the AI always sees the whole map from the start.
+ * '' when there is nothing worth injecting.
+ */
+export function getCoreMemoryPromptText(profileId: string): string {
+  try {
+    const tree = getMemoryManager().getTree(profileId);
+    const parts: string[] = [];
+    const core = tree.root.content.trim();
+    if (core) parts.push(core);
+    const subs = renderSubMemories(tree.root);
+    if (subs) parts.push(`Sub-memories:\n${subs}`);
+    return parts.join('\n\n');
+  } catch {
+    return '';
+  }
+}
+
+export type { MemoryLocated };

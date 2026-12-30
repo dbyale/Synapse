@@ -435,6 +435,8 @@ export default function ProfilesPage() {
     window.electronAPI
       .secretDeleteScope(externalServerSecretScope(id))
       .catch(() => {});
+    // ...and the profile's memory tree.
+    window.electronAPI.memoryDeleteProfile(id).catch(() => {});
   };
 
   const handleSelect = async (id: string) => {

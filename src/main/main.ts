@@ -13,7 +13,7 @@ import { app, BrowserWindow, shell, ipcMain } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
 import MenuBuilder, { MenuEditState } from './menu';
-import { resolveHtmlPath } from './util';
+import { DEV_SERVER_PORT, resolveHtmlPath, waitForDevServer } from './util';
 import { registerIpcHandlers } from './ipc';
 import { sweepBackendScratch } from './binaryDownloads';
 import { getBackendDir } from './backendPaths';
@@ -41,6 +41,11 @@ class AppUpdater {
 }
 
 let mainWindow: BrowserWindow | null = null;
+
+// The window is only ever shown on a load that reached the app, so these bound
+// the dev-only retry loop described in util.ts.
+const DEV_LOAD_RETRY_DELAY_MS = 1000;
+const DEV_LOAD_MAX_ATTEMPTS = 30;
 
 ipcMain.on('ipc-example', async (event, arg) => {
   const msgTemplate = (pingPong: string) => `IPC test: ${pingPong}`;
@@ -95,12 +100,60 @@ const createWindow = async () => {
     },
   });
 
-  mainWindow.loadURL(resolveHtmlPath('index.html'));
+  // A pending retry means the last attempt only painted an error page, which is
+  // not worth showing; the window appears on the next successful load, which
+  // fires `ready-to-show` again.
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let devLoadAttempts = 0;
+  const isDevServer = process.env.NODE_ENV === 'development';
+
+  const loadRenderer = async () => {
+    // A new attempt is in flight: stop suppressing the show, since this load's
+    // own failure (if any) re-arms the flag from `did-fail-load`.
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+
+    if (isDevServer) {
+      const answering = await waitForDevServer();
+      if (!answering) {
+        console.warn(
+          `[main] renderer dev server never answered on port ${DEV_SERVER_PORT}; loading anyway`,
+        );
+      }
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      await mainWindow.loadURL(resolveHtmlPath('index.html'));
+    } catch (error) {
+      // `did-fail-load` already reported this and queued the retry; loadURL just
+      // surfaces the same failure as a rejected promise.
+      console.warn('[main] renderer load rejected:', (error as Error).message);
+    }
+  };
+
+  mainWindow.webContents.on(
+    'did-fail-load',
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // -3 is ERR_ABORTED: a navigation replacing one already in flight.
+      if (!isMainFrame || errorCode === -3) return;
+      console.error(
+        `[main] renderer failed to load (${errorCode} ${errorDescription}) at ${validatedURL}`,
+      );
+      if (!isDevServer || devLoadAttempts >= DEV_LOAD_MAX_ATTEMPTS) return;
+      devLoadAttempts += 1;
+      retryTimer = setTimeout(loadRenderer, DEV_LOAD_RETRY_DELAY_MS);
+    },
+  );
+
+  loadRenderer().catch((error) =>
+    console.error('[main] renderer load sequence failed:', error),
+  );
 
   mainWindow.on('ready-to-show', () => {
     if (!mainWindow) {
       throw new Error('"mainWindow" is not defined');
     }
+    if (retryTimer) return;
     if (process.env.START_MINIMIZED) {
       mainWindow.minimize();
     } else {
@@ -109,6 +162,8 @@ const createWindow = async () => {
   });
 
   mainWindow.on('closed', () => {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
     mainWindow = null;
   });
 

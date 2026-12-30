@@ -266,6 +266,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('chat:setSessionPinned', sessionId, pinned),
   chatDeleteSession: (sessionId: string) =>
     ipcRenderer.invoke('chat:deleteSession', sessionId),
+  // Memory trees (per profile). Mutations answer with the whole updated tree.
+  memoryGetTree: (profileId: string) =>
+    ipcRenderer.invoke('memory:getTree', profileId),
+  memoryCreateNode: (
+    profileId: string,
+    opts: { parentId?: string; title: string },
+  ) => ipcRenderer.invoke('memory:createNode', profileId, opts),
+  memoryUpdateNode: (
+    profileId: string,
+    opts: { nodeId: string; title?: string; content?: string },
+  ) => ipcRenderer.invoke('memory:updateNode', profileId, opts),
+  memoryDeleteNode: (profileId: string, nodeId: string) =>
+    ipcRenderer.invoke('memory:deleteNode', profileId, nodeId),
+  memoryMoveNode: (
+    profileId: string,
+    opts: { nodeId: string; newParentId: string; beforeSiblingId?: string },
+  ) => ipcRenderer.invoke('memory:moveNode', profileId, opts),
+  memoryDeleteProfile: (profileId: string) =>
+    ipcRenderer.invoke('memory:deleteProfile', profileId),
+  // Verbatim system prompt the AI received (loaded profile), for the chat's
+  // "System Prompt" row preview modal.
+  chatGetSystemPromptPreview: () =>
+    ipcRenderer.invoke('chat:getSystemPromptPreview'),
   chatDeleteMessage: (sessionId: string, messageId: number) =>
     ipcRenderer.invoke('chat:deleteMessage', sessionId, messageId),
   chatEditMessage: (

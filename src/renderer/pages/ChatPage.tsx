@@ -52,6 +52,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import MessageContent from '../components/MessageContent';
 import ImageViewer from '../components/ImageViewer';
+import SystemPromptPreviewModal from '../components/SystemPromptPreviewModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import SettingPromptModal from '../components/SettingPromptModal';
 import UserInputModal from '../components/UserInputModal';
@@ -522,6 +523,8 @@ interface MessageViewProps {
   showUndo: boolean;
   onEdit: (msg: Message, newText: string) => void;
   onUndoEdit: () => void;
+  /** System row only: open the verbatim system prompt the AI received. */
+  onViewSystemPrompt?: () => void;
 }
 
 function ContextCutoffMarker() {
@@ -678,6 +681,7 @@ function MessageViewInner({
   showUndo,
   onEdit,
   onUndoEdit,
+  onViewSystemPrompt,
 }: MessageViewProps) {
   const ProfileIcon = resolveProfileIcon(profileIcon);
   const streamingDisplayText = useMemo(() => {
@@ -765,13 +769,26 @@ function MessageViewInner({
         if (msg.role === 'user') collapsible = text.length >= 20;
         else if (msg.role === 'assistant') {
           collapsible = stripMarkdown(outputText).trim().length >= 40;
+        } else if (msg.role === 'system' && onViewSystemPrompt) {
+          // The system row is a button into the prompt itself, not a
+          // collapse toggle: clicking it shows the exact text the AI got.
+          collapsible = false;
         }
         return (
           <div
             className="chat-message__label"
             role="button"
             tabIndex={collapsible ? 0 : undefined}
+            title={
+              msg.role === 'system' && onViewSystemPrompt
+                ? 'View the exact system prompt the AI received'
+                : undefined
+            }
             onClick={() => {
+              if (msg.role === 'system' && onViewSystemPrompt) {
+                onViewSystemPrompt();
+                return;
+              }
               if (collapsible) onToggleCollapsed(msg.id);
             }}
             onKeyDown={(e) => {
@@ -1280,7 +1297,17 @@ function MessageViewInner({
                       )}
                   </div>
                 ) : msg.role === 'system' ? (
-                  <>{msg.content[0]?.text || ''}</>
+                  // The row is the entry point to the prompt itself: click
+                  // opens the exact text the AI received (Core Memory and
+                  // injected sub-memories included).
+                  <button
+                    type="button"
+                    className="chat-message__system-open"
+                    onClick={() => onViewSystemPrompt?.()}
+                    title="View the exact system prompt the AI received"
+                  >
+                    {msg.content[0]?.text || ''}
+                  </button>
                 ) : (
                   <>
                     {msg.content[0]?.mediaItems?.map((item, idx) => {
@@ -1538,7 +1565,8 @@ function messageViewPropsEqual(prev: MessageViewProps, next: MessageViewProps) {
     prev.canEdit !== next.canEdit ||
     prev.showUndo !== next.showUndo ||
     prev.onEdit !== next.onEdit ||
-    prev.onUndoEdit !== next.onUndoEdit
+    prev.onUndoEdit !== next.onUndoEdit ||
+    prev.onViewSystemPrompt !== next.onViewSystemPrompt
   ) {
     return false;
   }
@@ -1905,6 +1933,15 @@ export default function ChatPage() {
   const [systemPromptDone, setSystemPromptDone] = useState<{
     stats: GenerationStatsData;
     toolCount: number;
+  } | null>(null);
+  // Clicking the chat's "System Prompt" row opens this: the prompt text the AI
+  // received (whole, and split into the profile/Core Memory sections the modal
+  // labels) plus the tool names attached to the request, all read from main.
+  const [systemPromptPreview, setSystemPromptPreview] = useState<{
+    text: string;
+    profile: string;
+    core: string;
+    toolNames: string[];
   } | null>(null);
   const [backend, setBackend] = useState<string | null>(null);
   const [backendOptions, setBackendOptions] = useState<
@@ -2373,6 +2410,28 @@ export default function ChatPage() {
       }
       return next;
     });
+  }, []);
+
+  // The chat's system row opens the preview: main recomposes the prompt it is
+  // sending (profile text + Core Memory) and reports the tool names it holds
+  // for this conversation.
+  const handleViewSystemPrompt = useCallback(async () => {
+    try {
+      const res = await window.electronAPI.chatGetSystemPromptPreview();
+      setSystemPromptPreview({
+        text: res?.text ?? '',
+        profile: res?.profile ?? '',
+        core: res?.core ?? '',
+        toolNames: res?.toolNames ?? [],
+      });
+    } catch {
+      setSystemPromptPreview({
+        text: '',
+        profile: '',
+        core: '',
+        toolNames: [],
+      });
+    }
   }, []);
 
   // ── Keep collapsed state in sync with messages (initial collapse for long user msgs)
@@ -6287,6 +6346,7 @@ export default function ChatPage() {
                       showUndo={msgShowUndo}
                       onEdit={handleEditMessage}
                       onUndoEdit={handleUndoEdit}
+                      onViewSystemPrompt={handleViewSystemPrompt}
                     />
                     <ContextCutoffMarker />
                     <MessageView
@@ -6314,6 +6374,7 @@ export default function ChatPage() {
                       showUndo={msgShowUndo}
                       onEdit={handleEditMessage}
                       onUndoEdit={handleUndoEdit}
+                      onViewSystemPrompt={handleViewSystemPrompt}
                     />
                     {msg.contextCutoff && <ContextCutoffMarker />}
                   </Fragment>
@@ -6345,6 +6406,7 @@ export default function ChatPage() {
                     showUndo={msgShowUndo}
                     onEdit={handleEditMessage}
                     onUndoEdit={handleUndoEdit}
+                    onViewSystemPrompt={handleViewSystemPrompt}
                   />
                   {msg.contextCutoff && <ContextCutoffMarker />}
                 </Fragment>
@@ -6973,6 +7035,16 @@ export default function ChatPage() {
           <ImageViewer
             imageUrl={imageViewerUrl}
             onClose={() => setImageViewerUrl(null)}
+          />
+        )}
+
+        {systemPromptPreview !== null && (
+          <SystemPromptPreviewModal
+            text={systemPromptPreview.text}
+            profile={systemPromptPreview.profile}
+            core={systemPromptPreview.core}
+            toolNames={systemPromptPreview.toolNames}
+            onClose={() => setSystemPromptPreview(null)}
           />
         )}
 

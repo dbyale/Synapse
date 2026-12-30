@@ -391,6 +391,24 @@
   border-bottom-right-radius: 4px;
 }
 
+/* The system row's text is a button: click opens the verbatim prompt. */
+.chat-message__system-open {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline dotted rgba(224, 224, 224, 0.45);
+  text-underline-offset: 3px;
+}
+
+.chat-message__system-open:hover {
+  text-decoration-color: rgba(224, 224, 224, 0.85);
+}
+
 /* ── Role label ── */
 
 .chat-message__label {

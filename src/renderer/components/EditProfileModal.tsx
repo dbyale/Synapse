@@ -59,6 +59,7 @@ import {
   type BarSide,
 } from '../utils/memoryBar';
 import IconPicker, { resolveIcon } from './workflows/IconPicker';
+import MemoryTreeEditor from './MemoryTreeEditor';
 import { DEFAULT_PROFILE_ICON, resolveProfileIcon } from '../utils/profileIcon';
 import ToolListModal from './ToolListModal';
 import ExtensionSettingsForm from './ExtensionSettingsForm';
@@ -449,6 +450,19 @@ const SEARCH_INDEX: SearchIndexEntry[] = [
     id: 'system-prompt:page',
     label: 'System Prompt',
     keywords: ['system prompt', 'persona', 'instructions'],
+    page: 'system-prompt',
+  },
+  {
+    id: 'system-prompt:memories',
+    label: 'Memories / Core Memory',
+    keywords: [
+      'memory',
+      'memories',
+      'core memory',
+      'remember',
+      'knowledge',
+      'tree',
+    ],
     page: 'system-prompt',
   },
   // tools
@@ -2173,9 +2187,11 @@ const SYSTEM_PROMPT_VARIABLES = [
 function SystemPromptPage({
   value,
   onChange,
+  profileId,
 }: {
   value: string;
   onChange: (v: string) => void;
+  profileId: string;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -2219,6 +2235,10 @@ function SystemPromptPage({
         onChange={(e) => onChange(e.target.value)}
         placeholder="Enter your system prompt here..."
       />
+      <div className="epm-memory-section">
+        <span className="epm-variables-section__label">Memories</span>
+        <MemoryTreeEditor profileId={profileId} />
+      </div>
     </>
   );
 }
@@ -8567,6 +8587,7 @@ export default function EditProfileModal({
           <SystemPromptPage
             value={editSystemPrompt}
             onChange={setEditSystemPrompt}
+            profileId={profile?.id ?? ''}
           />
         );
       case 'tools':

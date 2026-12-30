@@ -1,9 +1,9 @@
 {
   "id": "memory",
   "name": "Memory",
-  "description": "File-based persistent memory using markdown (.md) files. Save, read, search, list, and delete memories stored as markdown with frontmatter metadata in the app's local user data directory.",
+  "description": "Per-profile memory trees. Save, read, search, list, move, and delete memories organized under a Core Memory root — the root is always injected into the system prompt. Browse and edit the tree from Profile -> System Prompt.",
   "author": "Synapse",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "icon": "Network",
   "builtIn": true
 }
