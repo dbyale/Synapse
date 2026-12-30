@@ -155,38 +155,16 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 22px;
+  gap: 18px;
 }
 
-.onb-hero-image {
-  position: relative;
-  width: 320px;
-  height: 320px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 32px;
-  background:
-    radial-gradient(
-      circle at 30% 20%,
-      rgba(137, 180, 250, 0.22),
-      transparent 55%
-    ),
-    radial-gradient(
-      circle at 75% 80%,
-      rgba(74, 226, 213, 0.16),
-      transparent 50%
-    ),
-    linear-gradient(145deg, var(--bg-input), #232538);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-}
-
+/* The mark sits directly on the page background. The hero column narrows to
+   about 300px in a small window, so the cap keeps the logo from clipping. */
 .onb-hero-logo {
-  width: 170px;
-  height: 170px;
-  filter: drop-shadow(0 0 24px rgba(137, 180, 250, 0.45));
+  width: min(300px, 100%);
+  height: auto;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 26px rgba(137, 180, 250, 0.22));
 }
 
 .onb-hero-title {

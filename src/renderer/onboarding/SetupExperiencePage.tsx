@@ -59,9 +59,7 @@ function SetupExperiencePageImpl({
     <div className="onb-page">
       <div className="onb-panel">
         <div className="onb-hero">
-          <div className="onb-hero-image onb-rise">
-            <SynapseMark className="onb-hero-logo" />
-          </div>
+          <SynapseMark className="onb-hero-logo onb-rise" />
           <h1 className="onb-hero-title onb-rise onb-delay-1">
             Welcome to Synapse
           </h1>
