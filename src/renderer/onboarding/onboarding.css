@@ -1193,6 +1193,16 @@
   font-size: 12.5px;
 }
 
+/* The simple path decides about voice input on this screen, so the decision has
+   to be visible here — silence about a model that is absent reads as a bug. */
+.onb-download-voice-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .onb-download-footer {
   display: flex;
   flex-direction: column;
@@ -2390,6 +2400,34 @@
   opacity: 1;
   color: #f38ba8;
   background: rgba(243, 139, 168, 0.12);
+}
+
+/* ── Voice setup page ──
+   The page is the two-column backend layout; these only adapt it to what the
+   voice page puts in it. The space pill normally sits centred under a card
+   grid, and here it sits in the text column, so it lines up with the prose
+   instead. A voice card also carries a live download line under its sublabel —
+   the model may still be arriving while the user reads the page. */
+.onb-voice-page .onb-selection-summary {
+  align-items: flex-start;
+}
+
+.onb-voice-logo {
+  height: 34px;
+  width: 34px;
+  color: var(--accent);
+}
+
+.onb-voice-card-status {
+  margin-top: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.onb-voice-card.onb-backend-card--completed .onb-voice-card-status {
+  color: #a6e3a1;
 }
 
 /* ── Install state (shared with Settings ▸ Backend) ──

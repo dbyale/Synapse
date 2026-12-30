@@ -281,10 +281,12 @@ describe('the compile card on the final onboarding page', () => {
     render(
       <FinalInstallPage
         optionIds={[]}
+        voiceIds={[]}
         profileType="simple"
         onBack={() => undefined}
         onProceed={() => undefined}
         onDiscardProfiles={() => undefined}
+        onDiscardVoice={() => undefined}
       />,
     );
 
@@ -316,10 +318,12 @@ describe('the compile card on the final onboarding page', () => {
     render(
       <FinalInstallPage
         optionIds={[]}
+        voiceIds={[]}
         profileType="simple"
         onBack={() => undefined}
         onProceed={() => undefined}
         onDiscardProfiles={() => undefined}
+        onDiscardVoice={() => undefined}
       />,
     );
     await screen.findByText('Inference backend');

@@ -70,16 +70,28 @@ export interface SpeechSettings {
 }
 
 /** Built-in defaults, applied on load so the UI and the launcher agree without
- *  either storing a copy of them. */
+ *  either storing a copy of them.
+ *
+ *  CPU-only by default (`gpuLayers: 0`): the recogniser is a second llama-server
+ *  sharing this machine with the chat model that is doing the real work, and the
+ *  0.6B/1.7B ASR weights decode faster than they load on a GPU build anyway.
+ *  VRAM is the scarcest thing here, and an ASR process that has to be reloaded
+ *  is worth less than a chat model that has to be spilled to the CPU.
+ *
+ *  A 2048 context is deliberate for the same reason: at ~24 tokens per second of
+ *  speech it holds a little over a minute of dictation, which is longer than a
+ *  take anyone dictates, and a smaller window is a smaller allocation for a
+ *  process that exists for seconds at a time. */
 export const SPEECH_DEFAULTS = {
   language: '',
-  contextSize: 4096,
-  idleUnloadSeconds: 60,
-  autoStopOnSilence: true,
+  gpuLayers: 0,
+  contextSize: 2048,
+  idleUnloadSeconds: 15,
+  autoStopOnSilence: false,
 } as const;
 
 export function speechDefaults(): Required<
-  Omit<SpeechSettings, 'model' | 'projector' | 'gpuLayers'>
+  Omit<SpeechSettings, 'model' | 'projector'>
 > {
   return { ...SPEECH_DEFAULTS };
 }
@@ -441,22 +453,8 @@ export function partSecondsForContext(ctx: number): number {
   );
 }
 
-/** Which backends have a GPU to offload to, read off the backend folder name —
- *  the same string the backend card shows. This is the only signal available for
- *  the recogniser: `llama-fit-params` never sees `--mmproj`, so there is no
- *  probe that could price the audio encoder. */
-const GPU_BACKEND_PATTERN = /(cuda|vulkan|opencl|adreno|metal|sycl)/i;
-
-/** -ngl to launch the recogniser with, or null to leave the flag out entirely
- *  and let the binary decide. A CPU build given `-ngl -1` does not fail, it just
- *  spends start-up time discovering what this function already knows. */
-export function defaultSpeechGpuLayers(
-  backendFolder: string | undefined,
-): number | null {
-  return GPU_BACKEND_PATTERN.test(backendFolder ?? '') ? -1 : null;
-}
-
-/** The language picker's list. Values are what the endpoint's `language` field
+/**
+ * The language picker's list. Values are what the endpoint's `language` field
  *  takes; an empty value means the field is not sent at all and the model
  *  decides — Qwen3-ASR then reports what it heard, which the UI shows back.
  *

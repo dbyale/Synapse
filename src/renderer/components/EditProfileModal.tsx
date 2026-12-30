@@ -1656,7 +1656,7 @@ function VoiceInputPage({
   onChange: (value: string) => void;
   onStoreChange: (next: SpeechSettingsStore) => void;
 }) {
-  const presets = store.presets;
+  const { presets } = store;
   const isOff = value === SPEECH_PRESET_OFF;
   const selectedPreset =
     !isOff && value
@@ -1823,24 +1823,22 @@ function VoiceInputPage({
           document.body,
         )}
 
-      {pendingDelete &&
-        createPortal(
-          <ConfirmDialog
-            title="Delete preset"
-            confirmText="Delete"
-            cancelText="Cancel"
-            danger
-            message={
-              <>
-                Remove &ldquo;{pendingDelete.name}&rdquo; from the library? Its
-                model stays on disk.
-              </>
-            }
-            onConfirm={() => handleDelete(pendingDelete)}
-            onCancel={() => setPendingDelete(null)}
-          />,
-          document.body,
-        )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete preset"
+          confirmText="Delete"
+          cancelText="Cancel"
+          danger
+          message={
+            <>
+              Remove &ldquo;{pendingDelete.name}&rdquo; from the library? Its
+              model stays on disk.
+            </>
+          }
+          onConfirm={() => handleDelete(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </div>
   );
 }
@@ -7301,7 +7299,7 @@ export default function EditProfileModal({
         `${editModelAuthor}/${editModelFolder}/${editModelFilename}`;
       const previewProjectorRef = editProjectorFilename
         ? (previewExternal.projectorPath ??
-            `${editModelAuthor}/${editModelFolder}/projectors/${editProjectorFilename}`)
+          `${editModelAuthor}/${editModelFolder}/projectors/${editProjectorFilename}`)
         : undefined;
       const draft = {
         model: editModelFilename ? previewModelRef : '',

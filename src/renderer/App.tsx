@@ -20,6 +20,7 @@ import {
 import { subscribeMcpServers } from './utils/mcpServers';
 import { setAppNavigate } from './utils/appNavigate';
 import Onboarding from './onboarding/Onboarding';
+import { useOnboardingVoiceProfiles } from './onboarding/voiceProfiles';
 import WindowControls from './components/WindowControls';
 
 // Publishes the router's navigate() to shared surfaces that stay
@@ -72,6 +73,12 @@ export default function App() {
       fetchExtensionData();
     });
   }, []);
+
+  // Voice input is the one setup download Synapse does not wait for, so the job
+  // of turning a finished recogniser into a voice profile cannot live in the
+  // wizard: it has to outlive it. Mounted here, at the top of the renderer, it
+  // also resumes a download that was interrupted by quitting the app.
+  useOnboardingVoiceProfiles();
 
   useEffect(() => {
     let focusedEditable: HTMLElement | null = null;

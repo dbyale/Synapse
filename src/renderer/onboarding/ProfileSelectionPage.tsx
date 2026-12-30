@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  HardDrive,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import type { LocalModel } from '../preload.d';
 import {
   buildSelection,
@@ -23,12 +16,10 @@ import {
 import getCategoryIcon from './categoryIcons';
 import { useDownloadSizes } from './downloadSizes';
 import { useDiskSpace } from './useDiskSpace';
-import { getSpaceLevel, getSpaceNote } from '../utils/diskSpace';
-import {
-  formatCapacityTruncated,
-  formatGB,
-  formatGBTruncated,
-} from '../utils/formatters';
+import DiskSpacePill from './DiskSpacePill';
+import { getSpaceLevel } from '../utils/diskSpace';
+import { formatCapacityTruncated } from '../utils/formatters';
+import { getCostLabel, getTargetSizeLabel, getTotalLabel } from './sizeLabels';
 
 interface ProfileSelectionPageProps {
   professionIds: string[];
@@ -54,16 +45,6 @@ function getPendingGroupBytes(
   return totalBytes;
 }
 
-function getTargetSizeLabel(
-  target: DownloadTarget,
-  sizes: Map<string, number>,
-  loading: boolean,
-): string {
-  const size = sizes.get(getDownloadKey(target));
-  if (size !== undefined) return formatGB(size);
-  return loading ? 'Calculating…' : 'Size unavailable';
-}
-
 function getOptionCost(
   targets: readonly DownloadTarget[],
   installedKeys: Set<string>,
@@ -83,35 +64,6 @@ function getOptionCost(
     }
   });
   return { knownBytes, unknownCount };
-}
-
-function getTotalLabel(
-  total: { knownBytes: number; unknownCount: number },
-  loading: boolean,
-): { label: string; isSize: boolean } {
-  if (total.unknownCount === 0) {
-    return { label: formatCapacityTruncated(total.knownBytes), isSize: true };
-  }
-  if (loading) return { label: 'Calculating…', isSize: false };
-  if (total.knownBytes > 0) {
-    return {
-      label: `~${formatCapacityTruncated(total.knownBytes)}`,
-      isSize: true,
-    };
-  }
-  return { label: 'Size unavailable', isSize: false };
-}
-
-function getCostLabel(
-  cost: { knownBytes: number; unknownCount: number },
-  loading: boolean,
-): string {
-  if (cost.unknownCount === 0) {
-    return `+${formatGBTruncated(cost.knownBytes)}`;
-  }
-  if (loading) return 'Calculating…';
-  if (cost.knownBytes > 0) return `~+${formatGBTruncated(cost.knownBytes)}`;
-  return 'Size unavailable';
 }
 
 export default function ProfileSelectionPage({
@@ -234,9 +186,6 @@ export default function ProfileSelectionPage({
   const totalDisplay = getTotalLabel(total, sizesLoading);
   const spaceLevel = getSpaceLevel(total.knownBytes, freeBytes);
   const showSpacePair = totalDisplay.isSize && spaceLevel !== 'unknown';
-  const spaceNote = showSpacePair
-    ? getSpaceNote(total.knownBytes, freeBytes)
-    : '';
   const sortedDownloadGroups = useMemo(
     () =>
       [...downloadGroups].sort(
@@ -413,129 +362,98 @@ export default function ProfileSelectionPage({
         </div>
 
         <div className="onb-selection-summary onb-rise onb-delay-4">
-          <button
-            type="button"
-            className={`onb-selection-total${
-              showSpacePair ? ` onb-selection-total--${spaceLevel}` : ''
-            }`}
-            aria-expanded={showBreakdown}
+          <DiskSpacePill
+            label="Total Download:"
+            neededBytes={total.knownBytes}
+            freeBytes={freeBytes}
+            sizeLabel={totalDisplay.label}
+            isSize={totalDisplay.isSize}
+            expanded={showBreakdown}
+            onToggle={() => setShowBreakdown((current) => !current)}
             disabled={downloadGroups.length === 0}
-            onClick={() => setShowBreakdown((current) => !current)}
           >
-            <HardDrive size={15} strokeWidth={2} />
-            <span>Total Download:</span>
-            <strong className="onb-selection-total-value">
-              <span
-                className={`onb-selection-total-needed onb-selection-total-needed--${spaceLevel}`}
-              >
-                {totalDisplay.label}
-              </span>
-              {showSpacePair && (
-                <span className="onb-selection-total-available">
-                  {' / '}
-                  {formatCapacityTruncated(freeBytes)}
-                  <span className="onb-selection-total-available-label">
-                    {' '}
-                    free
-                  </span>
-                </span>
-              )}
-            </strong>
-            <span className="onb-selection-total-chevron" aria-hidden="true">
-              {showBreakdown ? (
-                <ChevronUp size={15} strokeWidth={2} />
-              ) : (
-                <ChevronDown size={15} strokeWidth={2} />
-              )}
-            </span>
-          </button>
-
-          {spaceNote && (
-            <p
-              className={`onb-selection-space-note onb-selection-space-note--${spaceLevel}`}
-            >
-              {spaceNote}
-            </p>
-          )}
-
-          {showBreakdown && downloadGroups.length > 0 && (
-            <div className="onb-selection-breakdown">
-              {sortedDownloadGroups.map((group) => {
-                const modelInstalled = installedDownloadKeys.has(
-                  getDownloadKey(group.model),
-                );
-                const projectorInstalled = group.projector
-                  ? installedDownloadKeys.has(getDownloadKey(group.projector))
-                  : false;
-                return (
-                  <div key={group.id} className="onb-selection-breakdown-group">
-                    <div className="onb-selection-breakdown-row">
-                      <span className="onb-selection-breakdown-name">
-                        {group.modelName}
-                      </span>
-                      <span
-                        className={`onb-selection-breakdown-size${
-                          modelInstalled
-                            ? ' onb-selection-breakdown-size--installed'
-                            : ''
-                        }`}
-                      >
-                        {modelInstalled
-                          ? 'Installed'
-                          : getTargetSizeLabel(
-                              group.model,
-                              sizes,
-                              sizesLoading,
-                            )}
-                      </span>
-                    </div>
-                    {group.projector && (
-                      <div className="onb-selection-breakdown-row onb-selection-breakdown-row--sub">
+            {showBreakdown && downloadGroups.length > 0 && (
+              <div className="onb-selection-breakdown">
+                {sortedDownloadGroups.map((group) => {
+                  const modelInstalled = installedDownloadKeys.has(
+                    getDownloadKey(group.model),
+                  );
+                  const projectorInstalled = group.projector
+                    ? installedDownloadKeys.has(getDownloadKey(group.projector))
+                    : false;
+                  return (
+                    <div
+                      key={group.id}
+                      className="onb-selection-breakdown-group"
+                    >
+                      <div className="onb-selection-breakdown-row">
                         <span className="onb-selection-breakdown-name">
-                          {group.modelName} projector
+                          {group.modelName}
                         </span>
                         <span
                           className={`onb-selection-breakdown-size${
-                            projectorInstalled
+                            modelInstalled
                               ? ' onb-selection-breakdown-size--installed'
                               : ''
                           }`}
                         >
-                          {projectorInstalled
+                          {modelInstalled
                             ? 'Installed'
                             : getTargetSizeLabel(
-                                group.projector,
+                                group.model,
                                 sizes,
                                 sizesLoading,
                               )}
                         </span>
                       </div>
-                    )}
-                    <div className="onb-selection-breakdown-used">
-                      {group.categories
-                        .map((category) => category.categoryName)
-                        .join(' + ')}
+                      {group.projector && (
+                        <div className="onb-selection-breakdown-row onb-selection-breakdown-row--sub">
+                          <span className="onb-selection-breakdown-name">
+                            {group.modelName} projector
+                          </span>
+                          <span
+                            className={`onb-selection-breakdown-size${
+                              projectorInstalled
+                                ? ' onb-selection-breakdown-size--installed'
+                                : ''
+                            }`}
+                          >
+                            {projectorInstalled
+                              ? 'Installed'
+                              : getTargetSizeLabel(
+                                  group.projector,
+                                  sizes,
+                                  sizesLoading,
+                                )}
+                          </span>
+                        </div>
+                      )}
+                      <div className="onb-selection-breakdown-used">
+                        {group.categories
+                          .map((category) => category.categoryName)
+                          .join(' + ')}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-              <div className="onb-selection-breakdown-total">
-                <span>Total</span>
-                <span className="onb-selection-breakdown-total-value">
-                  <span
-                    className={`onb-selection-total-needed onb-selection-total-needed--${spaceLevel}`}
-                  >
-                    {totalDisplay.label}
-                  </span>
-                  {showSpacePair && (
-                    <span className="onb-selection-total-available">
-                      {` / ${formatCapacityTruncated(freeBytes)} free`}
+                  );
+                })}
+                <div className="onb-selection-breakdown-total">
+                  <span>Total</span>
+                  <span className="onb-selection-breakdown-total-value">
+                    <span
+                      className={`onb-selection-total-needed onb-selection-total-needed--${spaceLevel}`}
+                    >
+                      {totalDisplay.label}
                     </span>
-                  )}
-                </span>
+                    {showSpacePair && (
+                      <span className="onb-selection-total-available">
+                        {` / ${formatCapacityTruncated(freeBytes)} free`}
+                      </span>
+                    )}
+                  </span>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </DiskSpacePill>
         </div>
 
         <div className="onb-profile-selection-footer onb-rise onb-delay-4">

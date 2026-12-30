@@ -1,5 +1,6 @@
 import { MouseEvent, KeyboardEvent } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
 import './styles/ConfirmDialog.css';
 
@@ -37,7 +38,12 @@ export default function ConfirmDialog({
     }
   };
 
-  return (
+  // Portalled to the body: a confirmation is opened *over* something, and that
+  // something is often a modal with its own stacking context (a profile editor,
+  // the setup overlay). Left where it was rendered, the dialog's z-index would
+  // only compete inside that ancestor and it would appear underneath the very
+  // window it is asking about.
+  return createPortal(
     <div
       className="confirm-dialog-overlay"
       onClick={handleOverlayClick}
@@ -77,7 +83,8 @@ export default function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

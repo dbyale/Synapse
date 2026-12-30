@@ -9,6 +9,7 @@ import ServerSetupPage from './ServerSetupPage';
 import SecuritySetupPage from './SecuritySetupPage';
 import ChatSetupPage from './ChatSetupPage';
 import ProfileSelectionPage from './ProfileSelectionPage';
+import VoiceSetupPage from './VoiceSetupPage';
 import ModelDownloadPage from './ModelDownloadPage';
 import FinalInstallPage from './FinalInstallPage';
 import DownloadManager from '../components/DownloadManager';
@@ -21,6 +22,14 @@ import {
   writeOnboardingProfileSelection,
   type OnboardingProfileSelection,
 } from './profileCatalog';
+import { DEFAULT_VOICE_CHOICE_ID, getVoiceTargets } from './voiceCatalog';
+import {
+  clearOnboardingVoiceSelection,
+  readOnboardingVoiceSelection,
+  writeOnboardingVoiceChoiceIds,
+  type VoiceRequestedBy,
+} from './voiceSelection';
+import { cancelDownloadTargets } from './onboardingDownloads';
 import { mergeOnboardingProfiles } from './profileStorage';
 import {
   EMPTY_SPEECH_SETTINGS_STORE,
@@ -37,6 +46,7 @@ type Step =
   | 'setup'
   | 'professions'
   | 'profileSelection'
+  | 'voice'
   | 'modelDownload'
   | 'backend'
   | 'system'
@@ -61,6 +71,18 @@ function shouldAutoOpenOnboarding(): boolean {
   return localStorage.getItem('profiles') === null;
 }
 
+/** Which path asked for a recogniser. It goes into the persisted voice record so
+ *  a later launch knows the request came from a path that had a voice page, and
+ *  one that did not — the simple path never sees the voice page, so its
+ *  recogniser is the one setup picks by itself. */
+function voiceRequestedByPath(
+  path: 'simple' | 'advanced' | 'custom' | null,
+): VoiceRequestedBy {
+  if (path === 'simple') return 'simple';
+  if (path === 'custom') return 'custom';
+  return 'advanced';
+}
+
 export default function Onboarding() {
   const routerNavigate = useNavigate();
   const [open, setOpen] = useState(() => shouldAutoOpenOnboarding());
@@ -83,6 +105,10 @@ export default function Onboarding() {
   >(null);
   const [professionIds, setProfessionIds] = useState<string[]>([]);
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([]);
+  // Recognisers asked for on the voice page. The persisted copy of this outlives
+  // the wizard (voice input may still be downloading when setup finishes), but
+  // the wizard's own copy is session state like every other page's.
+  const [selectedVoiceIds, setSelectedVoiceIds] = useState<string[]>([]);
 
   const fetchHardware = useCallback(() => {
     if (hwPromiseRef.current) return hwPromiseRef.current;
@@ -119,6 +145,13 @@ export default function Onboarding() {
     clearOnboardingProfileSelection();
     setProfessionIds([]);
     setSelectedOptionIds([]);
+    // Voice choices deliberately survive a re-open. Assistants are rebuilt from
+    // scratch on every run, but a recogniser may have been asked for in a run
+    // that was interrupted halfway through its download — that record is what
+    // resumes the download and eventually creates the voice profile, so the
+    // wizard picks the choice back up instead of starting from the default.
+    const previousVoice = readOnboardingVoiceSelection();
+    setSelectedVoiceIds(previousVoice ? previousVoice.choiceIds : []);
     setLayers([]);
     hwPromiseRef.current = null;
     fetchHardware()
@@ -184,9 +217,8 @@ export default function Onboarding() {
     window.setTimeout(() => {
       setLayers((prev) => {
         const remaining = prev.filter((layer) => layer.phase !== 'exit');
-        return remaining.map(
-          (layer): PageLayer =>
-            layer.phase === 'enter' ? { ...layer, phase: 'settle' } : layer,
+        return remaining.map((layer): PageLayer =>
+          layer.phase === 'enter' ? { ...layer, phase: 'settle' } : layer,
         );
       });
     }, EXIT_MS);
@@ -226,9 +258,23 @@ export default function Onboarding() {
       setProfessionIds(selection.professionIds);
       setSelectedOptionIds(selection.optionIds);
       writeOnboardingProfileSelection(selection);
+      // Anyone who chose their own assistants also chooses whether they want a
+      // recogniser, and that question is asked before anything starts
+      // downloading. The simple path is not asked: it installs the small model
+      // by itself if the disk has room, on the assistants screen.
+      if (activePath === 'advanced' || activePath === 'custom') {
+        // The recommended recogniser comes preselected, but nothing is written
+        // down yet: arriving at the voice page is not consent to download,
+        // pressing Continue on it is.
+        if (selectedVoiceIds.length === 0) {
+          setSelectedVoiceIds([DEFAULT_VOICE_CHOICE_ID]);
+        }
+        navigate('voice');
+        return;
+      }
       navigate('modelDownload');
     },
-    [navigate],
+    [activePath, navigate, selectedVoiceIds],
   );
 
   const handleDiscardProfiles = useCallback(
@@ -241,6 +287,50 @@ export default function Onboarding() {
       writeOnboardingProfileSelection(buildSelection(professionIds, next));
     },
     [professionIds, selectedOptionIds],
+  );
+
+  // Cancelling a voice row on the download screens means "do not set up voice
+  // input from this model", so the choice has to leave the persisted record as
+  // well as the page — otherwise the background reconciler would create the
+  // profile for a download the user just refused.
+  const voiceRequestedBy = voiceRequestedByPath(activePath);
+
+  const handleDiscardVoice = useCallback(
+    (voiceId: string) => {
+      const next = selectedVoiceIds.filter((id) => id !== voiceId);
+      setSelectedVoiceIds(next);
+      writeOnboardingVoiceChoiceIds(next, voiceRequestedBy);
+    },
+    [selectedVoiceIds, voiceRequestedBy],
+  );
+
+  // Pressing Back off the assistants screen returns to the page that asked, and
+  // that page only commits a choice when it is continued again. So going back
+  // withdraws the request — the transfers stop and the record goes with them —
+  // rather than leaving a download spending bandwidth on the way to a question
+  // that is about to be asked again. Continuing forward asks again, the same way
+  // the row's own stop button does.
+  const handleBackToVoice = useCallback(() => {
+    if (selectedVoiceIds.length > 0) {
+      cancelDownloadTargets(getVoiceTargets(selectedVoiceIds)).catch(
+        () => undefined,
+      );
+    }
+    clearOnboardingVoiceSelection();
+    navigate('voice');
+  }, [navigate, selectedVoiceIds]);
+
+  // The simple path's automatic install. The page has already decided that the
+  // disk can afford it; this only records the wish, which is what starts the
+  // download (the download list tracks this list) and later the profile.
+  const handleAutoInstallVoice = useCallback(
+    (voiceId: string) => {
+      if (selectedVoiceIds.includes(voiceId)) return;
+      const next = [...selectedVoiceIds, voiceId];
+      setSelectedVoiceIds(next);
+      writeOnboardingVoiceChoiceIds(next, voiceRequestedBy);
+    },
+    [selectedVoiceIds, voiceRequestedBy],
   );
 
   const handleFinish = useCallback(
@@ -319,18 +409,36 @@ export default function Onboarding() {
             onContinue={handleProfileSelectionContinue}
           />
         );
+      case 'voice':
+        return (
+          <VoiceSetupPage
+            selectedVoiceIds={selectedVoiceIds}
+            onSelectedVoiceIdsChange={setSelectedVoiceIds}
+            requestedBy={isCustom ? 'custom' : 'advanced'}
+            onBack={() => navigate('profileSelection')}
+            onContinue={() => navigate('modelDownload')}
+          />
+        );
       case 'modelDownload':
         return (
           <ModelDownloadPage
             optionIds={selectedOptionIds}
+            voiceIds={selectedVoiceIds}
+            autoInstallVoice={!isAdvanced && !isCustom}
             autoInstallBackend={!isCustom}
             autoInstallPython={!isAdvanced && !isCustom}
             allowEmpty={isCustom}
-            onBack={() => navigate('profileSelection')}
+            onBack={() =>
+              isAdvanced || isCustom
+                ? handleBackToVoice()
+                : navigate('profileSelection')
+            }
             onContinue={() =>
               navigate(isAdvanced || isCustom ? 'python' : 'finalInstall')
             }
             onDiscardProfiles={handleDiscardProfiles}
+            onDiscardVoice={handleDiscardVoice}
+            onAutoInstallVoice={handleAutoInstallVoice}
           />
         );
       case 'backend':
@@ -381,12 +489,14 @@ export default function Onboarding() {
         return (
           <FinalInstallPage
             optionIds={selectedOptionIds}
+            voiceIds={selectedVoiceIds}
             profileType={activePath ?? 'simple'}
             onBack={() =>
               navigate(isAdvanced || isCustom ? 'chatSetup' : 'modelDownload')
             }
             onProceed={handleFinish}
             onDiscardProfiles={handleDiscardProfiles}
+            onDiscardVoice={handleDiscardVoice}
           />
         );
       case 'setup':

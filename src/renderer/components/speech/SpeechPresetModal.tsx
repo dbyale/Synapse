@@ -38,10 +38,10 @@ const PROJECTOR_TOOLTIP =
   'Most llama.cpp speech models keep the ear in a separate file — Qwen3-ASR and Qwen2-audio among them. Pick the audio projector that belongs to the model above; a vision projector will not work.';
 
 const GPU_TOOLTIP =
-  'How many layers of the recogniser to put on the graphics card. -1 offloads all of them; 0 keeps it on the CPU. Empty follows the selected backend.';
+  'How many layers of the recogniser to put on the graphics card. -1 offloads all of them; 0 keeps it on the CPU. Empty uses the default, which is 0 — the recogniser shares this machine with the chat model, and that model is the one that needs the memory.';
 
 const CONTEXT_TOOLTIP =
-  'Context reserved for the recogniser. Speech costs about 24 tokens per second, so 4096 holds roughly two and a half minutes of dictation and 8192 about five. Longer takes are cut short.';
+  'Context reserved for the recogniser. Speech costs about 24 tokens per second, so 2048 holds roughly a minute and ten seconds of dictation and 4096 about two and a half. Longer takes are cut short.';
 
 const IDLE_TOOLTIP =
   'Seconds without audio after which the recogniser process is closed and its memory handed back. Set 0 to close it the moment a take finishes.';
@@ -252,7 +252,9 @@ export default function SpeechPresetModal({
   }
 
   let gpuHintSuffix = '.';
-  if (gpuDefault === -1) gpuHintSuffix = ' — every layer on the GPU.';
+  if (gpuDefault === 0)
+    gpuHintSuffix = ' — CPU only, leaving the graphics card to the chat.';
+  else if (gpuDefault === -1) gpuHintSuffix = ' — every layer on the GPU.';
   else if (gpuDefault !== null)
     gpuHintSuffix = ` — ${gpuDefault} layers on the GPU.`;
 
@@ -464,7 +466,7 @@ export default function SpeechPresetModal({
                 onChange={(event) => setGpuLayers(event.target.value)}
               />
               <span className="spm-hint">
-                Empty follows the selected backend{gpuHintSuffix}
+                Empty uses the default{gpuHintSuffix}
               </span>
             </label>
 

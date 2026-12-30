@@ -44,7 +44,6 @@ import {
   REQUEST_RESERVE_TOKENS,
   SPEECH_DEFAULTS,
   classifyAsr,
-  defaultSpeechGpuLayers,
   partSecondsForContext,
   resolveSpeechPreset,
   speechIsConfigured,
@@ -503,18 +502,19 @@ function settingsFor(speech: SpeechSettings | undefined): SpeechSettings {
   return { ...SPEECH_DEFAULTS, ...(speech ?? {}) };
 }
 
-/** The -ngl, context and launch key a preset would launch with, from the
- *  backend that would serve it. One place so the live check and the spawn use
- *  exactly the same numbers. */
+/** The -ngl, context and launch key a preset would launch with. One place so
+ *  the live check and the spawn use exactly the same numbers. */
 function speechLaunchDetails(
   speech: SpeechSettings,
   resolved: { modelPath: string | null; projectorPath: string | null },
-  backendFolder: string,
 ): { ngl: number | null; ctx: number; launchKey: string } {
+  // A preset that leaves GPU Layers unset is CPU-only now, whatever the chat
+  // model next to it offloads to: the recogniser is a guest, and the VRAM it
+  // would take belongs to the conversation.
   const ngl =
     speech.gpuLayers !== undefined && speech.gpuLayers !== null
       ? speech.gpuLayers
-      : defaultSpeechGpuLayers(backendFolder);
+      : SPEECH_DEFAULTS.gpuLayers;
   const ctx =
     Number.isFinite(speech.contextSize) && (speech.contextSize ?? 0) > 0
       ? Math.floor(speech.contextSize as number)
@@ -565,7 +565,7 @@ async function ensureServer(opts?: {
   }
   const { backendFolder, serverPath } = await resolveBackend(settings);
   if (signal?.aborted) throw cancelledError();
-  const launch = speechLaunchDetails(speech, resolved, backendFolder);
+  const launch = speechLaunchDetails(speech, resolved);
   // A process that exists is not a process that can answer. The fast path used
   // to stop at "the process is alive and holds the right model", which handed a
   // clip to a llama-server that was still reading its weights. Measured on the
@@ -1057,15 +1057,13 @@ export async function killServer(reason = 'requested'): Promise<void> {
 async function reconcileSpeechSettings(): Promise<void> {
   const live = server;
   if (!live) return;
-  const settings = loadSettings();
   const speech = settingsFor(currentSpeech().preset ?? undefined);
   const resolved = resolveSpeechModel(speech);
   if (!resolved.modelPath) {
     await killServer('the speech preset was removed or its model went missing');
     return;
   }
-  const { backendFolder } = await resolveBackend(settings);
-  const launch = speechLaunchDetails(speech, resolved, backendFolder);
+  const launch = speechLaunchDetails(speech, resolved);
   if (launch.launchKey !== live.launchKey) {
     await killServer('the speech preset changed');
   }
@@ -1922,13 +1920,14 @@ export function cancel(jobId: string): boolean {
 }
 
 /**
- * The `-ngl` the launcher would use right now, with the backend folder that
- * decided it. The settings card needs the folder rather than the settings label:
- * "Default" says nothing about GPU family, and a card that explains a CPU
- * default while the launcher passes `-ngl -1` teaches the user to distrust it.
+ * The `-ngl` the launcher would use for a preset that leaves GPU Layers unset,
+ * alongside the backend folder that would serve it — the settings card shows the
+ * folder so the number on screen can be checked against the binary actually
+ * installed.
  *
- * `gpuLayers` is the backend's own default, not the preset's: the preset editor
- * shows "Default (N)" and needs the N even before the preset names one.
+ * The number is `SPEECH_DEFAULTS.gpuLayers`, not a guess read off the backend
+ * name: a recogniser is a guest on this machine, so unset means CPU-only even on
+ * a CUDA build, and the editor needs the same figure the launcher will pass.
  */
 export async function speechGpuDefault(): Promise<{
   backendFolder: string;
@@ -1938,7 +1937,7 @@ export async function speechGpuDefault(): Promise<{
   const { backendFolder } = await resolveBackend(settings);
   return {
     backendFolder,
-    gpuLayers: defaultSpeechGpuLayers(backendFolder),
+    gpuLayers: SPEECH_DEFAULTS.gpuLayers,
   };
 }
 

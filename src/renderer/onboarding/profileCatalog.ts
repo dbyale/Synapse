@@ -76,6 +76,13 @@ export interface DownloadGroup {
   projector?: DownloadTarget;
   categories: DownloadGroupCategory[];
   options: DownloadGroupOption[];
+  /** Assistant options own the default. A voice group has the same shape but
+   *  different cancel semantics — cancelling it drops a download the user no
+   *  longer wants rather than discarding profiles — so the download card
+   *  branches on this. See voiceCatalog.getVoiceGroups. */
+  kind?: 'assistant' | 'voice';
+  /** Set on voice groups: the catalog id this row is tracking. */
+  voiceId?: string;
 }
 
 export interface OnboardingProfileSelection {

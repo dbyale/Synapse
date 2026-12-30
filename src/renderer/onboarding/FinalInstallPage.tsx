@@ -39,6 +39,7 @@ import {
   getUniqueDownloads,
   readOnboardingProfileSelection,
 } from './profileCatalog';
+import { getVoiceGroups, getVoiceTargets } from './voiceCatalog';
 import {
   getGroupTargets,
   getSectionStatus,
@@ -52,10 +53,14 @@ import { isProfileReady } from './profileReadiness';
 
 interface FinalInstallPageProps {
   optionIds: string[];
+  /** Recognisers tracked alongside the assistants: voice input is the one
+   *  download setup does not wait for, so it may still be running here. */
+  voiceIds: string[];
   profileType: 'simple' | 'advanced' | 'custom';
   onBack: () => void;
   onProceed: (profileId: string | null) => void;
   onDiscardProfiles: (optionIds: string[]) => void;
+  onDiscardVoice: (voiceId: string) => void;
 }
 
 interface DependencyRowProps {
@@ -209,10 +214,12 @@ function ProfileChoice({
 
 export default function FinalInstallPage({
   optionIds,
+  voiceIds,
   profileType,
   onBack,
   onProceed,
   onDiscardProfiles,
+  onDiscardVoice,
 }: FinalInstallPageProps) {
   const [backendInfo, setBackendInfo] = useState<BackendInfo | null>(null);
   // Has the user opened the compile card? When no prebuilt target matches
@@ -238,7 +245,11 @@ export default function FinalInstallPage({
 
   const downloads = useMemo(() => getUniqueDownloads(optionIds), [optionIds]);
   const sections = useMemo(() => getDownloadGroups(optionIds), [optionIds]);
-  const rows = useDownloadRows(downloads);
+  const voiceSections = useMemo(() => getVoiceGroups(voiceIds), [voiceIds]);
+  const voiceTargets = useMemo(() => getVoiceTargets(voiceIds), [voiceIds]);
+  const rows = useDownloadRows(
+    useMemo(() => [...downloads, ...voiceTargets], [downloads, voiceTargets]),
+  );
   const selectionKey = optionIds.join('|');
   const [onboardingProfiles, setOnboardingProfiles] = useState<Profile[]>(
     () => readOnboardingProfileSelection()?.profiles ?? [],
@@ -677,16 +688,17 @@ export default function FinalInstallPage({
           </section>
 
           <section className="onb-backend-section onb-rise onb-delay-2">
-            <p className="onb-professions-hint">Assistant downloads</p>
-            {sections.length === 0 ? (
+            <p className="onb-professions-hint">Model downloads</p>
+            {sections.length === 0 && voiceSections.length === 0 ? (
               <div className="onb-final-empty">
-                No assistant downloads are required for this setup.
+                No model downloads are required for this setup.
               </div>
             ) : (
               <ModelDownloadList
-                sections={sections}
+                sections={[...sections, ...voiceSections]}
                 rows={rows}
                 onDiscardProfiles={onDiscardProfiles}
+                onDiscardVoice={onDiscardVoice}
                 className="onb-final-models"
               />
             )}

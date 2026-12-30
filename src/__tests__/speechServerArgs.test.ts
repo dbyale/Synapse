@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { buildSpeechServerArgs } from '../main/speech';
-import { defaultSpeechGpuLayers } from '../shared/speechTypes';
+import { SPEECH_DEFAULTS } from '../shared/speechTypes';
 import { parseLlamaFlagHelp } from '../shared/llamaHelp';
 import { groupArgs } from '../shared/llamaFlags';
 
@@ -94,8 +94,9 @@ describe('speech server launch', () => {
       '1',
       '--no-ui',
     ]);
-    // No -ngl at all: the build's own default stands when the user has not
-    // chosen a layer count and the backend is a CPU build.
+    // No -ngl at all: an explicit null still means leave the flag out and let
+    // the binary decide. Nothing in the settings path produces one any more —
+    // an unset layer count resolves to SPEECH_DEFAULTS.gpuLayers first.
     expect(args).not.toContain('--n-gpu-layers');
     // And no sleep flag. llama.cpp can idle the weights on its own, but that
     // leaves the process — port, threads, and on a GPU build the VRAM — behind,
@@ -149,14 +150,27 @@ describe('speech server launch', () => {
     expect(args.filter((token) => token === '--port')).toHaveLength(1);
   });
 
-  it('offloads on GPU builds and defers on CPU builds', () => {
-    // The backend folder name is the same string the backend card shows, and it
-    // is the only signal here: llama-fit-params never sees --mmproj, so there is
-    // no probe to ask.
-    expect(defaultSpeechGpuLayers('win-cuda-x64')).toBe(-1);
-    expect(defaultSpeechGpuLayers('win-vulkan-x64')).toBe(-1);
-    expect(defaultSpeechGpuLayers('win-adreno-x64')).toBe(-1);
-    expect(defaultSpeechGpuLayers('win-cpu-x64')).toBeNull();
-    expect(defaultSpeechGpuLayers('')).toBeNull();
+  it('keeps an unset layer count on the CPU, whatever backend is installed', () => {
+    // This used to read the backend folder name and offload every layer on a
+    // GPU build. The recogniser is a guest process that lives for seconds
+    // between takes, and the VRAM it took belonged to the conversation.
+    expect(SPEECH_DEFAULTS.gpuLayers).toBe(0);
+    expect(SPEECH_DEFAULTS.contextSize).toBe(2048);
+    expect(SPEECH_DEFAULTS.idleUnloadSeconds).toBe(15);
+    expect(SPEECH_DEFAULTS.autoStopOnSilence).toBe(false);
+    expect(SPEECH_DEFAULTS.language).toBe('');
+
+    // 0 is a choice, not an absence: a falsy check here would drop the flag and
+    // hand the layer count back to the binary, which is the old behaviour.
+    const args = buildSpeechServerArgs({
+      modelPath: MODEL,
+      projectorPath: MMPROJ,
+      port: 45123,
+      ctx: SPEECH_DEFAULTS.contextSize,
+      ngl: SPEECH_DEFAULTS.gpuLayers,
+    });
+    const gpuAt = args.indexOf('--n-gpu-layers');
+    expect(gpuAt).toBeGreaterThan(-1);
+    expect(args[gpuAt + 1]).toBe('0');
   });
 });

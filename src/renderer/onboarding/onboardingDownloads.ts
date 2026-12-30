@@ -523,3 +523,32 @@ export function useDownloadRows(
   });
   return rows;
 }
+
+/**
+ * The read-only half of `useDownloadRows`: it follows progress, it never starts
+ * a transfer.
+ *
+ * A page that is still asking "do you want this?" has to be able to show what is
+ * already happening — someone coming back from the download screen to change
+ * their mind — without the act of looking spending bandwidth.
+ */
+export function useTrackedDownloadRows(
+  targets: readonly DownloadTarget[],
+): Record<string, DownloadRowState> {
+  const [, setRevision] = useState(0);
+
+  useEffect(() => {
+    registerDownloadTargets(targets);
+    const unsubscribe = subscribeDownloads(() =>
+      setRevision((value) => value + 1),
+    );
+    syncInstalledDownloads().catch(() => undefined);
+    return unsubscribe;
+  }, [targets]);
+
+  const rows: Record<string, DownloadRowState> = {};
+  targets.forEach((target) => {
+    rows[getDownloadKey(target)] = getDownloadRow(getDownloadKey(target));
+  });
+  return rows;
+}

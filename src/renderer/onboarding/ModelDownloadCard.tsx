@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Cpu, Play, RefreshCw, X, Zap } from 'lucide-react';
+import { Cpu, Mic, Play, RefreshCw, X, Zap } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import type { DownloadGroup } from './profileCatalog';
 import {
@@ -32,6 +31,21 @@ function getFillClass(status: DownloadStatus): string {
 }
 
 /* ── card ───────────────────────────────────────────────────────── */
+
+/** What the X on a row offers. Voice rows carry no profiles, so their wording
+ *  is about the recogniser instead. */
+function getCancelLabel(
+  section: DownloadGroup,
+  isReady: boolean,
+  isRetryable: boolean,
+): string {
+  if (section.kind === 'voice') {
+    return isReady || isRetryable
+      ? 'Remove Voice Model'
+      : 'Cancel Voice Download';
+  }
+  return isReady || isRetryable ? 'Discard Profiles' : 'Cancel Download';
+}
 
 export interface ModelDownloadCardProps {
   section: DownloadGroup;
@@ -79,6 +93,12 @@ export function ModelDownloadCard({
 
   const subcategory = useMemo(() => getGroupSubcategory(section), [section]);
 
+  // A voice row looks like an assistant row and behaves differently: the files
+  // are not profiles, and the X means "do not set up voice input from this
+  // model" rather than "delete these profiles".
+  const isVoice = section.kind === 'voice';
+  const cancelLabel = getCancelLabel(section, isReady, isRetryable);
+
   // Badge text: override to "Prioritized" when the download is actively
   // prioritized by the user, otherwise use the standard status label.
   const badgeLabel =
@@ -92,7 +112,11 @@ export function ModelDownloadCard({
     <section className="onb-download-group">
       <div className="onb-download-group-header">
         <span className="onb-download-group-icon">
-          <Cpu size={20} strokeWidth={2} />
+          {isVoice ? (
+            <Mic size={20} strokeWidth={2} />
+          ) : (
+            <Cpu size={20} strokeWidth={2} />
+          )}
         </span>
         <div className="onb-download-group-heading">
           <h2 className="onb-download-group-title">{section.modelName}</h2>
@@ -154,12 +178,8 @@ export function ModelDownloadCard({
             type="button"
             className="onb-download-icon-btn onb-download-icon-btn--cancel"
             onClick={() => onCancel(section)}
-            title={
-              isReady || isRetryable ? 'Discard Profiles' : 'Cancel Download'
-            }
-            aria-label={
-              isReady || isRetryable ? 'Discard Profiles' : 'Cancel Download'
-            }
+            title={cancelLabel}
+            aria-label={cancelLabel}
           >
             <X size={14} strokeWidth={2.25} />
           </button>
@@ -188,6 +208,12 @@ export interface ModelDownloadListProps {
   sections: DownloadGroup[];
   rows: Record<string, DownloadRowState>;
   onDiscardProfiles: (optionIds: string[]) => void;
+  /** Voice rows only: dropping a recogniser the download list is tracking.
+   *  React 19 ignores defaultProps on function components, so the default —
+   *  voice rows without a handler simply cannot be discarded — is the check in
+   *  `handleConfirmDiscard`. */
+  // eslint-disable-next-line react/require-default-props
+  onDiscardVoice?: (voiceId: string) => void;
   className: string;
 }
 
@@ -195,6 +221,7 @@ export function ModelDownloadList({
   sections,
   rows,
   onDiscardProfiles,
+  onDiscardVoice,
   className = 'onb-download-list',
 }: ModelDownloadListProps) {
   const [pendingDiscard, setPendingDiscard] = useState<DownloadGroup | null>(
@@ -232,9 +259,20 @@ export function ModelDownloadList({
     if (!pendingDiscard) return;
     const section = pendingDiscard;
     setPendingDiscard(null);
-    onDiscardProfiles(section.options.map((o) => o.optionId));
+    if (section.kind === 'voice') {
+      if (section.voiceId && onDiscardVoice) onDiscardVoice(section.voiceId);
+    } else {
+      onDiscardProfiles(section.options.map((option) => option.optionId));
+    }
     cancelDownloadTargets(getGroupTargets(section)).catch(() => undefined);
-  }, [onDiscardProfiles, pendingDiscard]);
+  }, [onDiscardProfiles, onDiscardVoice, pendingDiscard]);
+
+  const voicePending = pendingDiscard?.kind === 'voice' ? pendingDiscard : null;
+  const voiceStatus = voicePending
+    ? getSectionStatus(getGroupTargets(voicePending), rows)
+    : null;
+  const voiceIsReady =
+    voiceStatus === 'installed' || voiceStatus === 'completed';
 
   return (
     <>
@@ -253,21 +291,34 @@ export function ModelDownloadList({
           />
         ))}
       </div>
-      {pendingDiscard &&
-        createPortal(
-          <ConfirmDialog
-            title="Delete Profiles?"
-            message={`The following Profiles will be discarded: ${pendingDiscard.options
-              .map((option) => `${option.categoryName} - ${option.optionName}`)
-              .join(', ')}. Are you sure you want to delete these Profiles?`}
-            confirmText="Delete Profiles"
-            cancelText="Cancel"
-            danger
-            onConfirm={handleConfirmDiscard}
-            onCancel={() => setPendingDiscard(null)}
-          />,
-          document.body,
-        )}
+      {pendingDiscard && pendingDiscard.kind !== 'voice' && (
+        <ConfirmDialog
+          title="Delete Profiles?"
+          message={`The following Profiles will be discarded: ${pendingDiscard.options
+            .map((option) => `${option.categoryName} - ${option.optionName}`)
+            .join(', ')}. Are you sure you want to delete these Profiles?`}
+          confirmText="Delete Profiles"
+          cancelText="Cancel"
+          danger
+          onConfirm={handleConfirmDiscard}
+          onCancel={() => setPendingDiscard(null)}
+        />
+      )}
+      {voicePending && (
+        <ConfirmDialog
+          title={voiceIsReady ? 'Remove Voice Model?' : 'Stop Voice Download?'}
+          message={
+            voiceIsReady
+              ? `${voicePending.modelName} stays in your models folder, but Synapse will not set up voice input for it. Speech recognition can still be turned on later in Settings.`
+              : `The download of ${voicePending.modelName} stops and whatever has been fetched so far is discarded. Synapse will not set up voice input, and this model will not appear in Settings.`
+          }
+          confirmText={voiceIsReady ? 'Remove Voice Model' : 'Stop Download'}
+          cancelText="Keep Downloading"
+          danger
+          onConfirm={handleConfirmDiscard}
+          onCancel={() => setPendingDiscard(null)}
+        />
+      )}
     </>
   );
 }

@@ -109,6 +109,33 @@
 - Starting a download checks local models first and skips files that are already installed
 - Simple and Advanced require at least one option selected to continue
 
+## VoiceSetupPage.tsx
+
+- Shown on the Advanced and Custom paths, between ProfileSelectionPage and
+  ModelDownloadPage: the question "do you want to speak to Synapse?" is asked
+  before anything is downloaded, and the download that question commits has the
+  rest of setup to make progress in
+- Selecting a recogniser is only a choice. Nothing is transferred and nothing is
+  written down until Continue, which stores the choice — the assistants screen is
+  what then starts the transfer, so closing setup from this page leaves nothing
+  downloaded and nothing queued
+- Two recognisers, both from the llama.cpp maintainers' GGUF collections, each
+  always paired with its own audio projector — a speech model without its
+  projector loads and then hears nothing, so there is no half-download to offer
+  - `Qwen3 ASR 0.6B` (preselected, Recommended)
+  - `Qwen3 ASR 1.7B`
+- Multi-select; nothing selected is allowed and Continue is never disabled. Voice
+  input can be added later in Settings, and no page of setup waits for it
+- Already-installed pairs read as Installed and cost nothing
+- Reusing the assistant page's disk pill: the voice total against free space on
+  the models volume, with the same green/yellow/red thresholds and an
+  expandable model + projector breakdown
+- A selected card carries a status line only when there is a transfer to report
+  (`Downloading … / … GB`, `Download failed`); a fresh choice shows none
+- Deselecting a recogniser whose download is already running cancels it and drops
+  it from the stored choice, so it stops spending the bandwidth of a download the
+  user just declined
+
 ## ModelDownloadPage.tsx
 
 - Downloads are grouped by model rather than by individual category option
@@ -120,6 +147,23 @@
 - Groups switch to Installed once the downloaded files are verified locally
 - Inform user that downloads will continue in the background
 - Custom can continue without selected assistants or model downloads
+- Voice rows chosen on the voice page appear in the same list, with a microphone
+  icon, and their cancel button removes the recogniser from the selection instead
+  of asking about profiles
+- Voice transfers begin when this screen mounts, which is the moment the voice
+  page's Continue commits the choice
+- Back from this screen to the voice page releases voice rows: their transfers
+  stop and the stored choice goes with them, because the page being returned to
+  only commits a choice when it is continued again
+- Simple path: on reaching this screen it decides about voice input by itself,
+  since it never sees the voice page
+  - Installs `Qwen3 ASR 0.6B` (model + projector) when the models volume would
+    still have at least 10 GB free after the assistant downloads that just
+    started are accounted for
+  - Unreadable free space, or an assistant download whose size cannot be
+    resolved, means no automatic install — arithmetic is not done on a guess
+  - A skipped install is stated on the screen rather than left silent
+  - Assistant readiness, and the Continue gate, ignore voice rows entirely
 
 ## ServerSetupPage.tsx
 
@@ -145,11 +189,44 @@
     - Failed to download
     - Failed to allocate space
 - Show model download progress
+  - A recogniser still coming down is listed with the assistants, and never
+    gates Proceed: voice input is the one setup download Synapse does not wait for
 - List any profiles which are ready for use
 - Final Proceed Button
   - Simple and Advanced require at least one profile ready
   - Custom may proceed without a ready profile
   - Launches the selected profile after setup completes, regardless of the auto-launch setting
+
+# Voice Input
+
+- Voice input is the one setup download Synapse does not wait for: Proceed works
+  while a recogniser is still downloading, and the microphone appears when it lands
+- The chosen recognisers are stored (`onboardingVoiceSelection`) rather than kept
+  in the wizard, because the choice has to outlive it — that record is what
+  resumes an interrupted download on the next launch and what later creates the
+  voice profile
+- The reconciler that turns a finished pair into a profile is mounted at the top of
+  the renderer, not in the wizard, so a recogniser that lands after setup closed
+  still produces its profile in the same session
+- A voice profile is created only when the model **and** its projector are both
+  on disk, so Settings never offers a recogniser that fails when the microphone
+  opens
+- The profile spells out the settings it was installed with — CPU-only (GPU
+  Layers 0), 2048 context, unloaded 15 seconds after the last take, language
+  detected automatically — rather than leaving them to the app's defaults
+- When both recognisers were asked for, the larger one owns the global voice
+  profile
+  - The smaller one never takes the global slot while the larger is still
+    downloading, however the two finish relative to each other
+  - It is promoted only once the larger has actually failed or been cancelled,
+    and the larger reclaims the slot if it later completes
+- A voice profile the user retuned in Settings is left alone; a finishing
+  download never overwrites it, and the global slot is only ever moved between
+  profiles this catalog could have created
+- Downloads from the Models page create no profiles and change no global voice
+  profile — the whole flow keys off the stored setup choice
+- Cancelling a voice download removes the choice from the stored record, so no
+  profile appears for a model the user refused
 
 # Profile Import / Export
 
@@ -166,6 +243,8 @@
 - Install the managed Python runtime even when a system Python exists, then
   install the shared tool libraries in the background; libraries never gate
   profile downloads or the final Proceed button
+- Install the 0.6B recogniser when the disk can afford it, without asking; voice
+  input is skipped with a note when it cannot
 
 1. ProfessionsSetupPage
 2. ProfileSelectionPage
@@ -179,10 +258,11 @@
 1. SystemSetupPage
 2. ProfessionsSetupPage
 3. ProfileSelectionPage
-4. ModelDownloadPage
-5. PythonSetupPage
-6. ChatSetupPage
-7. FinalInstallPage
+4. VoiceSetupPage
+5. ModelDownloadPage
+6. PythonSetupPage
+7. ChatSetupPage
+8. FinalInstallPage
 
 # Custom Path
 
@@ -190,9 +270,10 @@
 2. SystemSetupPage
 3. ProfessionsSetupPage
 4. ProfileSelectionPage
-5. ModelDownloadPage
-6. PythonSetupPage
-7. ServerSetupPage
-8. SecuritySetupPage
-9. ChatSetupPage
-10. FinalInstallPage
+5. VoiceSetupPage
+6. ModelDownloadPage
+7. PythonSetupPage
+8. ServerSetupPage
+9. SecuritySetupPage
+10. ChatSetupPage
+11. FinalInstallPage
