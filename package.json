@@ -35,6 +35,7 @@
   "scripts": {
     "build": "concurrently \"npm run build:main\" \"npm run build:renderer\"",
     "icons:gen": "node scripts/gen-icons.mjs",
+    "installer:art": "node scripts/gen-installer-art.mjs",
     "build:dll": "cross-env NODE_ENV=development TS_NODE_TRANSPILE_ONLY=true NODE_OPTIONS=\"-r ts-node/register --no-warnings\" webpack --config ./.erb/configs/webpack.config.renderer.dev.dll.ts",
     "build:main": "cross-env NODE_ENV=production TS_NODE_TRANSPILE_ONLY=true NODE_OPTIONS=\"-r ts-node/register --no-warnings\" webpack --config ./.erb/configs/webpack.config.main.prod.ts",
     "build:renderer": "cross-env NODE_ENV=production TS_NODE_TRANSPILE_ONLY=true NODE_OPTIONS=\"-r ts-node/register --no-warnings\" webpack --config ./.erb/configs/webpack.config.renderer.prod.ts",
@@ -246,14 +247,22 @@
       ]
     },
     "dmg": {
+      "title": "Synapse ${version}",
+      "background": "installer/dmg-background.png",
+      "iconSize": 96,
+      "iconTextSize": 12,
+      "window": {
+        "width": 540,
+        "height": 380
+      },
       "contents": [
         {
-          "x": 130,
-          "y": 220
+          "x": 150,
+          "y": 196
         },
         {
-          "x": 410,
-          "y": 220,
+          "x": 392,
+          "y": 196,
           "type": "link",
           "path": "/Applications"
         }
@@ -269,11 +278,40 @@
         "./assets/logos/**"
       ]
     },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "selectPerMachineByDefault": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": false,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": false,
+      "shortcutName": "Synapse",
+      "uninstallDisplayName": "Synapse ${version}",
+      "artifactName": "Synapse Setup ${version}.${ext}",
+      "guid": "f8564852-529c-50e9-9693-9fa486b610c3",
+      "installerIcon": "installer/installerIcon.ico",
+      "uninstallerIcon": "installer/uninstallerIcon.ico",
+      "installerHeader": "installer/installerHeader.bmp",
+      "installerSidebar": "installer/installerSidebar.bmp",
+      "uninstallerSidebar": "installer/uninstallerSidebar.bmp",
+      "include": "installer/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    },
     "linux": {
       "target": [
         "AppImage"
       ],
       "category": "Development",
+      "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "Name": "Synapse",
+          "Comment": "A local AI platform - models and data stay on your machine",
+          "Keywords": "ai;llm;chat;local;models;synapse;",
+          "StartupWMClass": "Synapse"
+        }
+      },
       "extraResources": [
         "./assets/bin/ubuntu-*/**",
         "./assets/icons/**",
